@@ -315,7 +315,13 @@
     <string name="analyzer_tab_large">Besar (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplikat (%1$d)</string>
     <string name="analyzer_tab_cleanup">Pembersihan</string>
-    <string name="analyzer_scanning">Memindai folder, duplikat, dan file besar…</string>
+    <string name="analyzer_scanning_files">Memindai penyimpanan…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="other">%d file dipindai</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Mencari duplikat…</string>
+    <string name="analyzer_verifying_duplicates">Membandingkan isi file…</string>
+    <string name="analyzer_checked_files">%1$d dari %2$d file diperiksa</string>
     <string name="analyzer_used_size">%1$s terpakai</string>
     <string name="analyzer_free_and_files">%1$s tersisa · %2$d file</string>
     <string name="analyzer_largest_folders">Folder terbesar</string>

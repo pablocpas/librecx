@@ -315,7 +315,13 @@
     <string name="analyzer_tab_large">대용량 (%1$d)</string>
     <string name="analyzer_tab_duplicates">중복 (%1$d)</string>
     <string name="analyzer_tab_cleanup">정리</string>
-    <string name="analyzer_scanning">폴더, 중복 파일 및 대용량 파일 스캔 중…</string>
+    <string name="analyzer_scanning_files">저장공간 검사 중…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="other">파일 %d개 검사 완료</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">중복 파일 검색 중…</string>
+    <string name="analyzer_verifying_duplicates">파일 내용 비교 중…</string>
+    <string name="analyzer_checked_files">파일 %2$d개 중 %1$d개 확인 완료</string>
     <string name="analyzer_used_size">%1$s 사용 중</string>
     <string name="analyzer_free_and_files">%1$s 여유 · 파일 %2$d개</string>
     <string name="analyzer_largest_folders">가장 큰 폴더</string>

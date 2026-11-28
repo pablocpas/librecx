@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Büyük (%1$d)</string>
     <string name="analyzer_tab_duplicates">Yinelenenler (%1$d)</string>
     <string name="analyzer_tab_cleanup">Temizlik</string>
-    <string name="analyzer_scanning">Klasörler, yinelenen ve büyük dosyalar taranıyor…</string>
+    <string name="analyzer_scanning_files">Depolama alanı taranıyor…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d dosya tarandı</item>
+        <item quantity="other">%d dosya tarandı</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Yinelenen dosyalar aranıyor…</string>
+    <string name="analyzer_verifying_duplicates">Dosya içerikleri karşılaştırılıyor…</string>
+    <string name="analyzer_checked_files">%2$d dosyanın %1$d tanesi kontrol edildi</string>
     <string name="analyzer_used_size">%1$s kullanıldı</string>
     <string name="analyzer_free_and_files">%1$s boş · %2$d dosya</string>
     <string name="analyzer_largest_folders">En büyük klasörler</string>

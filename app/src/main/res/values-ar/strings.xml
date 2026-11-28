@@ -315,7 +315,18 @@
     <string name="analyzer_tab_large">كبيرة (%1$d)</string>
     <string name="analyzer_tab_duplicates">المكررة (%1$d)</string>
     <string name="analyzer_tab_cleanup">التنظيف</string>
-    <string name="analyzer_scanning">جارٍ فحص المجلدات والملفات المكررة والكبيرة…</string>
+    <string name="analyzer_scanning_files">جارٍ فحص مساحة التخزين…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">تم فحص ملف واحد</item>
+        <item quantity="two">تم فحص ملفين</item>
+        <item quantity="few">تم فحص %d ملفات</item>
+        <item quantity="zero">لم تُفحص أي ملفات</item>
+        <item quantity="many">تم فحص %d ملفًا</item>
+        <item quantity="other">تم فحص %d ملفًا</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">جارٍ البحث عن الملفات المكررة…</string>
+    <string name="analyzer_verifying_duplicates">جارٍ مقارنة محتوى الملفات…</string>
+    <string name="analyzer_checked_files">تم فحص %1$d من %2$d ملفًا</string>
     <string name="analyzer_used_size">%1$s مستخدم</string>
     <string name="analyzer_free_and_files">%1$s متاح · %2$d ملف</string>
     <string name="analyzer_largest_folders">أكبر المجلدات</string>

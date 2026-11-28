@@ -315,7 +315,15 @@
     <string name="analyzer_tab_large">Volumineux (%1$d)</string>
     <string name="analyzer_tab_duplicates">Doublons (%1$d)</string>
     <string name="analyzer_tab_cleanup">Nettoyage</string>
-    <string name="analyzer_scanning">Analyse des dossiers, doublons et gros fichiers…</string>
+    <string name="analyzer_scanning_files">Analyse du stockage…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fichier analysé</item>
+        <item quantity="many">%d fichiers analysés</item>
+        <item quantity="other">%d fichiers analysés</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Recherche de doublons…</string>
+    <string name="analyzer_verifying_duplicates">Comparaison du contenu des fichiers…</string>
+    <string name="analyzer_checked_files">%1$d fichiers vérifiés sur %2$d</string>
     <string name="analyzer_used_size">%1$s utilisé</string>
     <string name="analyzer_free_and_files">%1$s libre · %2$d fichiers</string>
     <string name="analyzer_largest_folders">Dossiers les plus volumineux</string>

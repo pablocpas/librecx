@@ -315,7 +315,13 @@
     <string name="analyzer_tab_large">ไฟล์ใหญ่ (%1$d)</string>
     <string name="analyzer_tab_duplicates">ไฟล์ซ้ำ (%1$d)</string>
     <string name="analyzer_tab_cleanup">ล้างข้อมูล</string>
-    <string name="analyzer_scanning">กำลังสแกนโฟลเดอร์ ไฟล์ซ้ำ และไฟล์ขนาดใหญ่…</string>
+    <string name="analyzer_scanning_files">กำลังสแกนพื้นที่จัดเก็บ…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="other">สแกนแล้ว %d ไฟล์</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">กำลังค้นหาไฟล์ซ้ำ…</string>
+    <string name="analyzer_verifying_duplicates">กำลังเปรียบเทียบเนื้อหาไฟล์…</string>
+    <string name="analyzer_checked_files">ตรวจสอบแล้ว %1$d จาก %2$d ไฟล์</string>
     <string name="analyzer_used_size">ใช้ไป %1$s</string>
     <string name="analyzer_free_and_files">ว่าง %1$s · %2$d ไฟล์</string>
     <string name="analyzer_largest_folders">โฟลเดอร์ที่ใหญ่ที่สุด</string>

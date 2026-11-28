@@ -315,7 +315,16 @@
     <string name="analyzer_tab_large">Большие (%1$d)</string>
     <string name="analyzer_tab_duplicates">Дубликаты (%1$d)</string>
     <string name="analyzer_tab_cleanup">Очистка</string>
-    <string name="analyzer_scanning">Сканирование папок, дубликатов и больших файлов…</string>
+    <string name="analyzer_scanning_files">Сканирование хранилища…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">Просканирован %d файл</item>
+        <item quantity="few">Просканировано %d файла</item>
+        <item quantity="many">Просканировано %d файлов</item>
+        <item quantity="other">Просканировано %d файлов</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Поиск дубликатов…</string>
+    <string name="analyzer_verifying_duplicates">Сравнение содержимого файлов…</string>
+    <string name="analyzer_checked_files">Проверено %1$d из %2$d файлов</string>
     <string name="analyzer_used_size">Занято: %1$s</string>
     <string name="analyzer_free_and_files">Свободно: %1$s · Файлов: %2$d</string>
     <string name="analyzer_largest_folders">Самые большие папки</string>

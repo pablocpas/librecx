@@ -301,6 +301,17 @@ data class FolderSizeInfo(
     val fileCount: Int
 )
 
+sealed interface StorageScanProgress {
+    data class ScanningFiles(val scannedFiles: Int = 0) : StorageScanProgress
+
+    data class CheckingDuplicates(
+        val checkedFiles: Int,
+        val totalFiles: Int,
+        val fraction: Float,
+        val verifyingContents: Boolean
+    ) : StorageScanProgress
+}
+
 data class StorageAnalysisResult(
     val breakdown: StorageBreakdown = StorageBreakdown(),
     val largeFiles: List<FileItem> = emptyList(),
@@ -309,7 +320,7 @@ data class StorageAnalysisResult(
     val junkFiles: List<FileItem> = emptyList(),
     val largestFolders: List<FolderSizeInfo> = emptyList(),
     val scannedFilesCount: Int = 0,
-    val isScanning: Boolean = false
+    val progress: StorageScanProgress? = null
 )
 
 data class ClipboardState(

@@ -256,9 +256,18 @@ object FileUtils {
     }
 
     fun computeDigest(file: File, algorithm: String = "SHA-256", maxBytes: Long = Long.MAX_VALUE): String {
-        if (!file.exists() || !file.isFile) return ""
+        return computeDigest(file, algorithm, maxBytes, ByteArray(65_536))
+    }
+
+    internal fun computeDigest(
+        file: File,
+        algorithm: String = "SHA-256",
+        maxBytes: Long = Long.MAX_VALUE,
+        buffer: ByteArray,
+        onBytesRead: ((Int) -> Unit)? = null
+    ): String {
+        if (!file.isFile) return ""
         val digest = MessageDigest.getInstance(algorithm)
-        val buffer = ByteArray(65_536)
         var remaining = maxBytes
         FileInputStream(file).use { input ->
             while (remaining > 0) {
@@ -267,29 +276,31 @@ object FileUtils {
                 if (read <= 0) break
                 digest.update(buffer, 0, read)
                 remaining -= read
+                onBytesRead?.invoke(read)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     /**
      * Ultra-fast head+tail fingerprint (first 64KB + last 64KB) for duplicate file pre-filtering.
      * Eliminates false positives on large media files with identical headers in microseconds.
      */
-    fun computeHeadTailFingerprint(file: File): String {
-        if (!file.exists() || !file.isFile) return ""
+    fun computeHeadTailFingerprint(file: File): String = computeHeadTailFingerprint(file, ByteArray(65_536))
+
+    internal fun computeHeadTailFingerprint(file: File, buffer: ByteArray): String {
+        if (!file.isFile) return ""
         val length = file.length()
-        if (length <= 131_072L) return computeDigest(file, "SHA-256")
+        if (length <= 2L * buffer.size) return computeDigest(file, buffer = buffer)
         val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(65_536)
         RandomAccessFile(file, "r").use { raf ->
-            val headRead = raf.read(buf)
-            if (headRead > 0) digest.update(buf, 0, headRead)
-            raf.seek(length - 65_536L)
-            val tailRead = raf.read(buf)
-            if (tailRead > 0) digest.update(buf, 0, tailRead)
+            raf.readFully(buffer)
+            digest.update(buffer)
+            raf.seek(length - buffer.size)
+            raf.readFully(buffer)
+            digest.update(buffer)
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().toHexString()
     }
 
     /**

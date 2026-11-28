@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Groot (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicaten (%1$d)</string>
     <string name="analyzer_tab_cleanup">Opschonen</string>
-    <string name="analyzer_scanning">Mappen, duplicaten en grote bestanden scannen…</string>
+    <string name="analyzer_scanning_files">Opslag scannen…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d bestand gescand</item>
+        <item quantity="other">%d bestanden gescand</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Duplicaten zoeken…</string>
+    <string name="analyzer_verifying_duplicates">Bestandsinhoud vergelijken…</string>
+    <string name="analyzer_checked_files">%1$d van %2$d bestanden gecontroleerd</string>
     <string name="analyzer_used_size">%1$s gebruikt</string>
     <string name="analyzer_free_and_files">%1$s vrij · %2$d bestanden</string>
     <string name="analyzer_largest_folders">Grootste mappen</string>

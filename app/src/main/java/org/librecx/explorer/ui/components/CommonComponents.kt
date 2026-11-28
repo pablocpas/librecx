@@ -110,6 +110,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -130,6 +132,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -304,7 +307,13 @@ fun SegmentedStorageBar(
     breakdown: StorageBreakdown,
     modifier: Modifier = Modifier
 ) {
-    val total = breakdown.totalBytes.coerceAtLeast(1L).toFloat()
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    val usedFraction = if (breakdown.totalBytes > 0) {
+        (breakdown.usedBytes.toDouble() / breakdown.totalBytes).coerceIn(0.0, 1.0)
+    } else {
+        0.0
+    }
     val segments = listOf(
         breakdown.imagesBytes to CatImagesColor,
         breakdown.videosBytes to CatVideosColor,
@@ -313,37 +322,32 @@ fun SegmentedStorageBar(
         breakdown.archivesAndApksBytes to CatArchivesColor,
         breakdown.appsBytes to CatAppsColor,
         breakdown.otherBytes to CatOtherColor
-    ).filter { it.first > 0L }
-
-    val usedFraction = (breakdown.usedBytes.toFloat() / total).coerceIn(0f, 1f)
+    ).filter { it.first > 0L }.ifEmpty { listOf(breakdown.usedBytes to primaryColor) }
+    val segmentBytes = segments.sumOf { (bytes, _) -> bytes.toDouble() }
 
     Column(modifier = modifier) {
-        Row(
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(11.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .clip(CircleShape)
         ) {
-            if (segments.isNotEmpty()) {
-                segments.forEach { (bytes, color) ->
-                    val weight = (bytes.toFloat() / total).coerceAtLeast(0.01f)
-                    Box(
-                        modifier = Modifier
-                            .weight(weight)
-                            .fillMaxSize()
-                            .background(color)
-                    )
-                }
-                Spacer(modifier = Modifier.weight((1f - usedFraction).coerceAtLeast(0.001f)))
-            } else if (usedFraction > 0f) {
-                Box(
-                    modifier = Modifier
-                        .weight(usedFraction.coerceAtLeast(0.01f))
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.primary)
+            drawRect(trackColor)
+            if (usedFraction == 0.0 || segmentBytes <= 0.0) return@Canvas
+
+            val usedWidth = size.width * usedFraction
+            var previousEdge = 0f
+            var cumulativeBytes = 0.0
+            for ((bytes, color) in segments) {
+                cumulativeBytes += bytes
+                val edge = (usedWidth * cumulativeBytes / segmentBytes).roundToInt().toFloat()
+                val left = if (layoutDirection == LayoutDirection.Rtl) size.width - edge else previousEdge
+                drawRect(
+                    color = color,
+                    topLeft = Offset(left, 0f),
+                    size = Size(edge - previousEdge, size.height)
                 )
-                Spacer(modifier = Modifier.weight((1f - usedFraction).coerceAtLeast(0.001f)))
+                previousEdge = edge
             }
         }
         Spacer(modifier = Modifier.height(10.dp))

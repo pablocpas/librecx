@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Stora (%1$d)</string>
     <string name="analyzer_tab_duplicates">Dubbletter (%1$d)</string>
     <string name="analyzer_tab_cleanup">Rensning</string>
-    <string name="analyzer_scanning">Skannar mappar, dubbletter och stora filer…</string>
+    <string name="analyzer_scanning_files">Skannar lagringen…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fil skannad</item>
+        <item quantity="other">%d filer skannade</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Söker efter dubbletter…</string>
+    <string name="analyzer_verifying_duplicates">Jämför filernas innehåll…</string>
+    <string name="analyzer_checked_files">%1$d av %2$d filer kontrollerade</string>
     <string name="analyzer_used_size">%1$s använt</string>
     <string name="analyzer_free_and_files">%1$s ledigt · %2$d filer</string>
     <string name="analyzer_largest_folders">Största mapparna</string>

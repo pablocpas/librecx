@@ -315,7 +315,15 @@
     <string name="analyzer_tab_large">Grans (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicats (%1$d)</string>
     <string name="analyzer_tab_cleanup">Neteja</string>
-    <string name="analyzer_scanning">Escanejant carpetes, duplicats i fitxers grans…</string>
+    <string name="analyzer_scanning_files">S’està analitzant l’emmagatzematge…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fitxer analitzat</item>
+        <item quantity="many">%d fitxers analitzats</item>
+        <item quantity="other">%d fitxers analitzats</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">S’estan cercant duplicats…</string>
+    <string name="analyzer_verifying_duplicates">S’està comparant el contingut dels fitxers…</string>
+    <string name="analyzer_checked_files">S’han comprovat %1$d de %2$d fitxers</string>
     <string name="analyzer_used_size">%1$s usats</string>
     <string name="analyzer_free_and_files">%1$s lliures · %2$d fitxers</string>
     <string name="analyzer_largest_folders">Carpetes més grans</string>

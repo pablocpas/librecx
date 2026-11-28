@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Nagy (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplikátumok (%1$d)</string>
     <string name="analyzer_tab_cleanup">Tisztítás</string>
-    <string name="analyzer_scanning">Mappák, duplikátumok és nagy fájlok keresése…</string>
+    <string name="analyzer_scanning_files">Tárhely elemzése…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fájl elemezve</item>
+        <item quantity="other">%d fájl elemezve</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Másolatok keresése…</string>
+    <string name="analyzer_verifying_duplicates">A fájlok tartalmának összehasonlítása…</string>
+    <string name="analyzer_checked_files">%1$d / %2$d fájl ellenőrizve</string>
     <string name="analyzer_used_size">%1$s foglalt</string>
     <string name="analyzer_free_and_files">%1$s szabad · %2$d fájl</string>
     <string name="analyzer_largest_folders">Legnagyobb mappák</string>

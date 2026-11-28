@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.librecx.explorer.LibreCxApp
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
@@ -53,6 +56,7 @@ import org.librecx.explorer.data.model.SortField
 import org.librecx.explorer.data.model.SortOrder
 import org.librecx.explorer.data.model.StorageAnalysisResult
 import org.librecx.explorer.data.model.StorageBreakdown
+import org.librecx.explorer.data.model.StorageScanProgress
 import org.librecx.explorer.data.model.StorageVolumeInfo
 import org.librecx.explorer.data.model.SystemTrashItem
 import org.librecx.explorer.data.model.ThemeMode
@@ -217,6 +221,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTransferJob: Job? = null
     private var propertiesJob: Job? = null
     private var analyzerJob: Job? = null
+    private val analyzerMutex = Mutex()
+    private var analysisTargetPath: String? = null
     private var cachedLibraryItems: List<FileItem> = emptyList()
     private var pendingConflictDeferred: CompletableDeferred<Pair<ConflictAction, Boolean>>? = null
     private var lastDashboardRefreshMs: Long = 0L
@@ -832,33 +838,51 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openAnalyzer(targetPath: String? = null) {
         navigateTo(ScreenDestination.Analyzer)
-        runStorageAnalysis(targetPath)
+        analysisTargetPath = targetPath
+        runStorageAnalysis()
     }
 
-    fun runStorageAnalysis(targetPath: String? = null) {
+    fun runStorageAnalysis() {
+        val targetPath = analysisTargetPath
         analyzerJob?.cancel()
         analyzerJob = viewModelScope.launch {
-            _uiState.update { it.copy(analysis = it.analysis.copy(isScanning = true)) }
-            val trashPath = File(app.getExternalFilesDir(null) ?: app.filesDir, ".librecx_trash").absolutePath
-            val root = if (targetPath != null) File(targetPath) else localRepo.primaryStorageRoot()
-            val result = analyzerRepo.analyze(rootDir = root, skipTrashPath = trashPath)
-            _uiState.update {
-                it.copy(
-                    analysis = result,
-                    quickBreakdown = if (targetPath == null) result.breakdown else it.quickBreakdown
-                )
+            analyzerMutex.withLock {
+                _uiState.update {
+                    it.copy(analysis = StorageAnalysisResult(progress = StorageScanProgress.ScanningFiles()))
+                }
+                try {
+                    val trashPath = File(app.getExternalFilesDir(null) ?: app.filesDir, ".librecx_trash").absolutePath
+                    val root = targetPath?.let(::File) ?: localRepo.primaryStorageRoot()
+                    val result = analyzerRepo.analyze(rootDir = root, skipTrashPath = trashPath) { progress ->
+                        _uiState.update { it.copy(analysis = it.analysis.copy(progress = progress)) }
+                    }
+                    _uiState.update {
+                        it.copy(
+                            analysis = result,
+                            quickBreakdown = if (targetPath == null) result.breakdown else it.quickBreakdown
+                        )
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    _uiState.update { it.copy(analysis = it.analysis.copy(progress = null)) }
+                    emitMessage(app.getString(R.string.msg_error_generic, error.localizedMessage.orEmpty()))
+                }
             }
         }
     }
 
     fun cleanFilesFromAnalyzer(items: List<FileItem>, label: String) {
+        val targetPath = analysisTargetPath
         viewModelScope.launch {
             val files = items.map { File(it.path) }
             val result = if (settings.value.useRecycleBin) trashRepo.moveToTrash(files) else localRepo.deletePermanently(files)
             result.fold(
                 onSuccess = { count ->
                     emitMessage(app.getString(R.string.msg_cleaned_items, label, count))
-                    runStorageAnalysis()
+                    if (_uiState.value.destination == ScreenDestination.Analyzer && analysisTargetPath == targetPath) {
+                        runStorageAnalysis()
+                    }
                     refreshDashboard()
                 },
                 onFailure = { emitMessage(app.getString(R.string.msg_clean_error, it.message.orEmpty())) }

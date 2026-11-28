@@ -315,7 +315,13 @@
     <string name="analyzer_tab_large">Tệp lớn (%1$d)</string>
     <string name="analyzer_tab_duplicates">Trùng lặp (%1$d)</string>
     <string name="analyzer_tab_cleanup">Dọn dẹp</string>
-    <string name="analyzer_scanning">Đang quét thư mục, tệp trùng lặp và tệp lớn…</string>
+    <string name="analyzer_scanning_files">Đang quét bộ nhớ…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="other">Đã quét %d tệp</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Đang tìm tệp trùng lặp…</string>
+    <string name="analyzer_verifying_duplicates">Đang so sánh nội dung tệp…</string>
+    <string name="analyzer_checked_files">Đã kiểm tra %1$d trong số %2$d tệp</string>
     <string name="analyzer_used_size">Đã dùng %1$s</string>
     <string name="analyzer_free_and_files">Còn trống %1$s · %2$d tệp</string>
     <string name="analyzer_largest_folders">Thư mục lớn nhất</string>

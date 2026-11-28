@@ -315,7 +315,13 @@
     <string name="analyzer_tab_large">大文件 (%1$d)</string>
     <string name="analyzer_tab_duplicates">重复 (%1$d)</string>
     <string name="analyzer_tab_cleanup">清理</string>
-    <string name="analyzer_scanning">正在扫描文件夹、重复文件和大文件…</string>
+    <string name="analyzer_scanning_files">正在扫描存储空间…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="other">已扫描 %d 个文件</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">正在查找重复文件…</string>
+    <string name="analyzer_verifying_duplicates">正在比对文件内容…</string>
+    <string name="analyzer_checked_files">已检查 %1$d 个文件，共 %2$d 个</string>
     <string name="analyzer_used_size">已用 %1$s</string>
     <string name="analyzer_free_and_files">可用 %1$s · %2$d 个文件</string>
     <string name="analyzer_largest_folders">占用最大的文件夹</string>

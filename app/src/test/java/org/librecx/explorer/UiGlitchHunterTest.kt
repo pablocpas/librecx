@@ -56,6 +56,7 @@ import org.librecx.explorer.data.model.NetworkServerMode
 import org.librecx.explorer.data.model.SearchFilter
 import org.librecx.explorer.data.model.StorageAnalysisResult
 import org.librecx.explorer.data.model.StorageBreakdown
+import org.librecx.explorer.data.model.StorageScanProgress
 import org.librecx.explorer.data.model.StorageVolumeInfo
 import org.librecx.explorer.data.model.ThemeMode
 import org.librecx.explorer.data.model.TrashEntry
@@ -627,6 +628,7 @@ class UiGlitchHunterTest {
     fun accessFromNetworkAnalyzerRecycleBinSettingsAndDialogsRenderWithoutGlitch() {
         var screenIdx by mutableStateOf(0)
         var resolvedAction: ConflictAction? = null
+        var scanProgress by mutableStateOf<StorageScanProgress?>(null)
 
         val analysis = StorageAnalysisResult(
             breakdown = StorageBreakdown(totalBytes = 128_000_000_000L, usedBytes = 80_000_000_000L, freeBytes = 48_000_000_000L, imagesBytes = 20_000_000_000L, videosBytes = 30_000_000_000L),
@@ -635,8 +637,7 @@ class UiGlitchHunterTest {
             emptyDirectories = listOf(sampleFiles()[0]),
             junkFiles = listOf(sampleFiles()[2]),
             largestFolders = listOf(FolderSizeInfo("/storage/emulated/0/DCIM", "DCIM", 25_000_000_000L, 420)),
-            scannedFilesCount = 1234,
-            isScanning = false
+            scannedFilesCount = 1234
         )
         val trash = listOf(TrashEntry("1", "/storage/emulated/0/old.pdf", "old.pdf", "1_old.pdf", false, 120_000L, 1_700_000_000_000L))
 
@@ -652,7 +653,7 @@ class UiGlitchHunterTest {
                         onCopiedUrl = {}
                     )
                     1 -> AnalyzerScreen(
-                        result = analysis,
+                        result = analysis.copy(progress = scanProgress),
                         onBack = {},
                         onRescan = {},
                         onOpenFolder = {},
@@ -708,6 +709,14 @@ class UiGlitchHunterTest {
         screenIdx = 1
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Resumen").assertIsDisplayed()
+        scanProgress = StorageScanProgress.ScanningFiles(42)
+        composeRule.onNodeWithText("42 archivos analizados").assertIsDisplayed()
+        scanProgress = StorageScanProgress.CheckingDuplicates(2, 4, 0.5f, verifyingContents = false)
+        composeRule.onNodeWithText("Buscando duplicados…").assertIsDisplayed()
+        composeRule.onNodeWithText("2 de 4 archivos comprobados").assertIsDisplayed()
+        scanProgress = StorageScanProgress.CheckingDuplicates(1, 2, 0.75f, verifyingContents = true)
+        composeRule.onNodeWithText("Comparando el contenido de los archivos…").assertIsDisplayed()
+        scanProgress = null
         composeRule.onNodeWithText("Duplicados (1)").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Limpieza").performClick()

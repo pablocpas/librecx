@@ -315,7 +315,15 @@
     <string name="analyzer_tab_large">Velké (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicity (%1$d)</string>
     <string name="analyzer_tab_cleanup">Čištění</string>
-    <string name="analyzer_scanning">Skenování složek, duplicit a velkých souborů…</string>
+    <string name="analyzer_scanning_files">Probíhá analýza úložiště…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">Analyzován %d soubor</item>
+        <item quantity="few">Analyzovány %d soubory</item>
+        <item quantity="other">Analyzováno %d souborů</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Hledají se duplicity…</string>
+    <string name="analyzer_verifying_duplicates">Porovnává se obsah souborů…</string>
+    <string name="analyzer_checked_files">Zkontrolováno %1$d z %2$d souborů</string>
     <string name="analyzer_used_size">Využito %1$s</string>
     <string name="analyzer_free_and_files">%1$s volných · %2$d souborů</string>
     <string name="analyzer_largest_folders">Největší složky</string>

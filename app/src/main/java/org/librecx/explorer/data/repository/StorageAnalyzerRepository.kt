@@ -5,17 +5,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.librecx.explorer.data.model.DuplicateGroup
 import org.librecx.explorer.data.model.FileCategory
-import org.librecx.explorer.data.model.FileItem
 import org.librecx.explorer.data.model.FolderSizeInfo
 import org.librecx.explorer.data.model.StorageAnalysisResult
 import org.librecx.explorer.data.model.StorageBreakdown
+import org.librecx.explorer.data.model.StorageScanProgress
 import java.io.File
+import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * High-performance storage analyzer:
@@ -25,15 +31,31 @@ import java.util.Locale
  */
 class StorageAnalyzerRepository {
 
+    private data class SizedFile(val file: File, val size: Long)
+    private data class PendingDirectory(val file: File, val topLevelFolder: FolderTotals?)
+
+    private class FolderTotals(val directory: File) {
+        var size = 0L
+        var fileCount = 0
+    }
+
+    private companion object {
+        const val HASH_WORKERS = 4
+        const val HASH_BUFFER_SIZE = 65_536
+        const val FULL_HASH_THRESHOLD = 2L * HASH_BUFFER_SIZE
+        const val PROGRESS_INTERVAL_MS = 150L
+    }
+
     private val junkExtensions = setOf("tmp", "temp", "bak", "old", "log", "dmp", "chk")
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val hashDispatcher = Dispatchers.IO.limitedParallelism(4)
+    private val hashDispatcher = Dispatchers.IO.limitedParallelism(HASH_WORKERS)
 
     suspend fun analyze(
         rootDir: File,
         largeFileThresholdBytes: Long = 10L * 1024L * 1024L,
-        skipTrashPath: String? = null
+        skipTrashPath: String? = null,
+        onProgress: (StorageScanProgress) -> Unit = {}
     ): StorageAnalysisResult = withContext(Dispatchers.IO) {
         if (!rootDir.exists() || !rootDir.isDirectory) {
             return@withContext StorageAnalysisResult()
@@ -55,35 +77,39 @@ class StorageAnalyzerRepository {
         var otherScannedBytes = 0L
         var scannedFilesCount = 0
 
-        val largeFiles = mutableListOf<FileItem>()
-        val emptyDirs = mutableListOf<FileItem>()
-        val junkFiles = mutableListOf<FileItem>()
-        val filesBySize = HashMap<Long, MutableList<File>>(1024)
-        val topLevelFolderSizes = HashMap<String, Pair<Long, Int>>(64)
+        val largeFiles = mutableListOf<SizedFile>()
+        val emptyDirs = mutableListOf<File>()
+        val junkFiles = mutableListOf<SizedFile>()
+        val firstFileBySize = HashMap<Long, File>(1024)
+        val filesWithSharedSize = HashMap<Long, MutableList<File>>()
+        val topLevelFolders = mutableListOf<FolderTotals>()
 
-        val rootPath = rootDir.absolutePath
         val visitedDirs = HashSet<String>(256)
         runCatching { rootDir.canonicalPath }.getOrNull()?.let { visitedDirs.add(it) }
-        val stack = ArrayDeque<File>(256)
-        stack.add(rootDir)
+        val stack = ArrayDeque<PendingDirectory>(256)
+        stack.add(PendingDirectory(rootDir, null))
 
-        fun isInsideSkipTrash(path: String): Boolean {
-            if (skipTrashPath.isNullOrEmpty()) return false
-            return path == skipTrashPath || path.startsWith(skipTrashPath + File.separator)
-        }
+        val skippedDirectoryPrefix = skipTrashPath?.takeIf { it.isNotEmpty() }?.plus(File.separator)
+        onProgress(StorageScanProgress.ScanningFiles())
+        var lastReportedFiles = 0
+        var lastProgressTime = System.nanoTime()
+
+        fun isInsideSkipTrash(path: String): Boolean =
+            skippedDirectoryPrefix != null && (path == skipTrashPath || path.startsWith(skippedDirectoryPrefix))
 
         while (stack.isNotEmpty()) {
             ensureActive()
-            val dir = stack.removeLast()
+            val (dir, topLevelFolder) = stack.removeLast()
             if (isInsideSkipTrash(dir.absolutePath)) continue
 
             val children = dir.listFiles() ?: continue
             if (children.isEmpty() && dir != rootDir && !dir.name.startsWith(".")) {
-                emptyDirs.add(FileUtils.toFileItem(dir, includeChildCount = false))
+                emptyDirs.add(dir)
                 continue
             }
 
             for (child in children) {
+                ensureActive()
                 val childPath = child.absolutePath
                 if (isInsideSkipTrash(childPath)) continue
                 if (child.isDirectory) {
@@ -91,11 +117,18 @@ class StorageAnalyzerRepository {
                     if (!isSymlink) {
                         val canonical = runCatching { child.canonicalPath }.getOrNull()
                         if (canonical != null && visitedDirs.add(canonical)) {
-                            stack.add(child)
+                            val folder = topLevelFolder ?: FolderTotals(child).also(topLevelFolders::add)
+                            stack.add(PendingDirectory(child, folder))
                         }
                     }
                 } else {
                     scannedFilesCount++
+                    val now = System.nanoTime()
+                    if (now - lastProgressTime >= PROGRESS_INTERVAL_MS * 1_000_000L) {
+                        onProgress(StorageScanProgress.ScanningFiles(scannedFilesCount))
+                        lastProgressTime = now
+                        lastReportedFiles = scannedFilesCount
+                    }
                     val size = child.length()
                     val name = child.name
                     val category = FileUtils.classifyFile(name, false)
@@ -108,77 +141,42 @@ class StorageAnalyzerRepository {
                         else -> otherScannedBytes += size
                     }
 
-                    val rel = childPath.removePrefix(rootPath).trimStart(File.separatorChar)
-                    val sepIdx = rel.indexOf(File.separatorChar)
-                    if (sepIdx > 0) {
-                        val topName = rel.substring(0, sepIdx)
-                        val topPath = "$rootPath${File.separator}$topName"
-                        val prev = topLevelFolderSizes[topPath]
-                        topLevelFolderSizes[topPath] = if (prev == null) size to 1 else (prev.first + size) to (prev.second + 1)
+                    if (topLevelFolder != null) {
+                        topLevelFolder.size += size
+                        topLevelFolder.fileCount++
                     }
 
                     if (size >= largeFileThresholdBytes) {
-                        largeFiles.add(FileUtils.toFileItem(child, includeChildCount = false))
+                        largeFiles.add(SizedFile(child, size))
                     }
 
                     val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
                     if (ext in junkExtensions || name.endsWith("~") || size == 0L) {
-                        junkFiles.add(FileUtils.toFileItem(child, includeChildCount = false))
+                        junkFiles.add(SizedFile(child, size))
                     }
 
                     if (size >= 4096L) {
-                        filesBySize.getOrPut(size) { ArrayList(2) }.add(child)
+                        val first = firstFileBySize.putIfAbsent(size, child)
+                        if (first != null) {
+                            filesWithSharedSize.getOrPut(size) { mutableListOf(first) }.add(child)
+                        }
                     }
                 }
             }
         }
 
-        // 3-stage parallel duplicate detection: size -> head+tail 64KB fingerprint -> full SHA-256
-        val duplicateGroups = coroutineScope {
-            filesBySize.entries
-                .asSequence()
-                .filter { it.value.size >= 2 }
-                .map { (size, candidates) ->
-                    async(hashDispatcher) {
-                        val groupsForSize = mutableListOf<DuplicateGroup>()
-                        val byFingerprint = candidates.groupBy { file ->
-                            runCatching { FileUtils.computeHeadTailFingerprint(file) }.getOrDefault("")
-                        }
-                        for ((fp, fpMatches) in byFingerprint) {
-                            if (fp.isEmpty() || fpMatches.size < 2) continue
-                            if (size <= 131_072L) {
-                                // Already full SHA-256!
-                                groupsForSize.add(
-                                    DuplicateGroup(
-                                        sha256 = fp,
-                                        sizeBytes = size,
-                                        files = fpMatches.map { FileUtils.toFileItem(it, includeChildCount = false) }
-                                    )
-                                )
-                            } else {
-                                val byFullHash = fpMatches.groupBy { file ->
-                                    runCatching { FileUtils.computeDigest(file, "SHA-256") }.getOrDefault("")
-                                }
-                                for ((fullHash, exactMatches) in byFullHash) {
-                                    if (fullHash.isNotEmpty() && exactMatches.size >= 2) {
-                                        groupsForSize.add(
-                                            DuplicateGroup(
-                                                sha256 = fullHash,
-                                                sizeBytes = size,
-                                                files = exactMatches.map { FileUtils.toFileItem(it, includeChildCount = false) }
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        groupsForSize
-                    }
-                }
-                .toList()
-                .awaitAll()
-                .flatten()
+        if (lastReportedFiles != scannedFilesCount) {
+            onProgress(StorageScanProgress.ScanningFiles(scannedFilesCount))
         }
+        firstFileBySize.clear()
+        val duplicateCandidates = buildList {
+            for ((size, files) in filesWithSharedSize) {
+                ensureActive()
+                files.mapTo(this) { SizedFile(it, size) }
+            }
+        }
+        filesWithSharedSize.clear()
+        val duplicateGroups = findDuplicateGroups(duplicateCandidates, onProgress)
 
         val scannedSum = imagesBytes + videosBytes + audioBytes + documentsBytes + archivesAndApksBytes + otherScannedBytes
         val appsAndSystemBytes = (usedBytes - scannedSum).coerceAtLeast(0L)
@@ -196,27 +194,127 @@ class StorageAnalyzerRepository {
             otherBytes = otherScannedBytes
         )
 
-        val largestFolders = topLevelFolderSizes.entries
-            .map { (path, pair) ->
+        val largestFolders = topLevelFolders.filter { it.fileCount > 0 }
+            .sortedByDescending { it.size }
+            .take(15)
+            .map { folder ->
                 FolderSizeInfo(
-                    path = path,
-                    name = File(path).name,
-                    sizeBytes = pair.first,
-                    fileCount = pair.second
+                    path = folder.directory.absolutePath,
+                    name = folder.directory.name,
+                    sizeBytes = folder.size,
+                    fileCount = folder.fileCount
                 )
             }
-            .sortedByDescending { it.sizeBytes }
-            .take(15)
 
         StorageAnalysisResult(
             breakdown = breakdown,
-            largeFiles = largeFiles.sortedByDescending { it.size }.take(100),
-            duplicateGroups = duplicateGroups.sortedByDescending { it.reclaimableBytes }.take(60),
-            emptyDirectories = emptyDirs.sortedBy { it.name.lowercase() }.take(100),
-            junkFiles = junkFiles.sortedByDescending { it.size }.take(100),
+            largeFiles = largeFiles.sortedByDescending { it.size }
+                .take(100).map { FileUtils.toFileItem(it.file) },
+            duplicateGroups = duplicateGroups,
+            emptyDirectories = emptyDirs.sortedBy { it.name.lowercase() }
+                .take(100).map { FileUtils.toFileItem(it) },
+            junkFiles = junkFiles.sortedByDescending { it.size }
+                .take(100).map { FileUtils.toFileItem(it.file) },
             largestFolders = largestFolders,
-            scannedFilesCount = scannedFilesCount,
-            isScanning = false
+            scannedFilesCount = scannedFilesCount
         )
+    }
+
+    private suspend fun findDuplicateGroups(
+        candidates: List<SizedFile>,
+        onProgress: (StorageScanProgress) -> Unit
+    ): List<DuplicateGroup> {
+        val fingerprints = hashFiles(candidates, verifyContents = false, onProgress = onProgress)
+        val smallGroups = fingerprints.filterKeys { (size, _) -> size <= FULL_HASH_THRESHOLD }
+        val verificationCandidates = fingerprints.asSequence()
+            .filter { (key, _) -> key.first > FULL_HASH_THRESHOLD }
+            .flatMap { (_, files) -> files.asSequence() }
+            .toList()
+        val verifiedGroups = hashFiles(verificationCandidates, verifyContents = true, onProgress = onProgress)
+
+        return (smallGroups.entries + verifiedGroups.entries)
+            .sortedByDescending { (key, files) -> key.first * (files.size - 1) }
+            .take(60)
+            .map { (key, files) ->
+                DuplicateGroup(key.second, key.first, files.map { FileUtils.toFileItem(it.file) })
+            }
+    }
+
+    private suspend fun hashFiles(
+        candidates: List<SizedFile>,
+        verifyContents: Boolean,
+        onProgress: (StorageScanProgress) -> Unit
+    ): Map<Pair<Long, String>, List<SizedFile>> = coroutineScope {
+        if (candidates.isEmpty()) return@coroutineScope emptyMap()
+
+        val totalFiles = candidates.size
+        val totalBytes = if (verifyContents) candidates.sumOf { it.size } else 0L
+        val nextIndex = AtomicInteger()
+        val checkedFiles = AtomicInteger()
+        val checkedBytes = AtomicLong()
+        val hashes = arrayOfNulls<String>(totalFiles)
+
+        fun reportProgress() {
+            val checked = checkedFiles.get()
+            val fraction = if (verifyContents) {
+                (checkedBytes.get().toDouble() / totalBytes).toFloat()
+            } else {
+                checked.toFloat() / totalFiles
+            }
+            onProgress(StorageScanProgress.CheckingDuplicates(checked, totalFiles, fraction, verifyContents))
+        }
+
+        reportProgress()
+        val reporter = launch {
+            while (true) {
+                delay(PROGRESS_INTERVAL_MS)
+                reportProgress()
+            }
+        }
+        try {
+            List(minOf(HASH_WORKERS, totalFiles)) {
+                async(hashDispatcher) {
+                    val buffer = ByteArray(HASH_BUFFER_SIZE)
+                    while (true) {
+                        ensureActive()
+                        val index = nextIndex.getAndIncrement()
+                        if (index >= totalFiles) break
+                        val candidate = candidates[index]
+                        var remainingBytes = candidate.size
+                        hashes[index] = try {
+                            if (verifyContents || candidate.size <= FULL_HASH_THRESHOLD) {
+                                FileUtils.computeDigest(candidate.file, buffer = buffer) { read ->
+                                    ensureActive()
+                                    if (verifyContents) {
+                                        val bytes = minOf(read.toLong(), remainingBytes)
+                                        checkedBytes.addAndGet(bytes)
+                                        remainingBytes -= bytes
+                                    }
+                                }
+                            } else {
+                                FileUtils.computeHeadTailFingerprint(candidate.file, buffer)
+                            }
+                        } catch (_: IOException) {
+                            null
+                        } catch (_: SecurityException) {
+                            null
+                        }
+                        if (verifyContents) checkedBytes.addAndGet(remainingBytes)
+                        checkedFiles.incrementAndGet()
+                    }
+                }
+            }.awaitAll()
+        } finally {
+            reporter.cancelAndJoin()
+        }
+        reportProgress()
+
+        val groups = mutableMapOf<Pair<Long, String>, MutableList<SizedFile>>()
+        for ((index, candidate) in candidates.withIndex()) {
+            ensureActive()
+            val hash = hashes[index]?.takeIf { it.isNotEmpty() } ?: continue
+            groups.getOrPut(candidate.size to hash) { mutableListOf() }.add(candidate)
+        }
+        groups.filterValues { it.size > 1 }
     }
 }

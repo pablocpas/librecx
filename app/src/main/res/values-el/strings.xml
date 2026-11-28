@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Μεγάλα (%1$d)</string>
     <string name="analyzer_tab_duplicates">Διπλότυπα (%1$d)</string>
     <string name="analyzer_tab_cleanup">Εκκαθάριση</string>
-    <string name="analyzer_scanning">Σάρωση φακέλων, διπλότυπων και μεγάλων αρχείων…</string>
+    <string name="analyzer_scanning_files">Ανάλυση χώρου αποθήκευσης…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">Αναλύθηκε %d αρχείο</item>
+        <item quantity="other">Αναλύθηκαν %d αρχεία</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Αναζήτηση διπλότυπων…</string>
+    <string name="analyzer_verifying_duplicates">Σύγκριση περιεχομένου αρχείων…</string>
+    <string name="analyzer_checked_files">Ελέγχθηκαν %1$d από %2$d αρχεία</string>
     <string name="analyzer_used_size">%1$s σε χρήση</string>
     <string name="analyzer_free_and_files">%1$s ελεύθερα · %2$d αρχεία</string>
     <string name="analyzer_largest_folders">Μεγαλύτεροι φάκελοι</string>

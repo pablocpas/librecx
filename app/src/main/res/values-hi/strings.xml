@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">बड़ी फ़ाइलें (%1$d)</string>
     <string name="analyzer_tab_duplicates">डुप्लिकेट (%1$d)</string>
     <string name="analyzer_tab_cleanup">सफ़ाई</string>
-    <string name="analyzer_scanning">फ़ोल्डर, डुप्लिकेट और बड़ी फ़ाइलें स्कैन हो रही हैं…</string>
+    <string name="analyzer_scanning_files">स्टोरेज स्कैन हो रहा है…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d फ़ाइल स्कैन हुई</item>
+        <item quantity="other">%d फ़ाइलें स्कैन हुईं</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">डुप्लिकेट फ़ाइलें खोजी जा रही हैं…</string>
+    <string name="analyzer_verifying_duplicates">फ़ाइलों की सामग्री की तुलना हो रही है…</string>
+    <string name="analyzer_checked_files">%2$d में से %1$d फ़ाइलों की जाँच हुई</string>
     <string name="analyzer_used_size">%1$s उपयोग किया गया</string>
     <string name="analyzer_free_and_files">%1$s खाली · %2$d फ़ाइलें</string>
     <string name="analyzer_largest_folders">सबसे बड़े फ़ोल्डर</string>

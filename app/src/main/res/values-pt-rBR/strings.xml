@@ -315,7 +315,15 @@
     <string name="analyzer_tab_large">Grandes (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicados (%1$d)</string>
     <string name="analyzer_tab_cleanup">Limpeza</string>
-    <string name="analyzer_scanning">Analisando pastas, duplicados e arquivos grandes…</string>
+    <string name="analyzer_scanning_files">Analisando o armazenamento…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d arquivo analisado</item>
+        <item quantity="many">%d arquivos analisados</item>
+        <item quantity="other">%d arquivos analisados</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Procurando duplicatas…</string>
+    <string name="analyzer_verifying_duplicates">Comparando o conteúdo dos arquivos…</string>
+    <string name="analyzer_checked_files">%1$d de %2$d arquivos verificados</string>
     <string name="analyzer_used_size">%1$s usados</string>
     <string name="analyzer_free_and_files">%1$s livres · %2$d arquivos</string>
     <string name="analyzer_largest_folders">Maiores pastas</string>

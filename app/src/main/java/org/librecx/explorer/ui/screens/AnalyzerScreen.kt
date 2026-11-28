@@ -46,13 +46,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.FileItem
 import org.librecx.explorer.data.model.StorageAnalysisResult
+import org.librecx.explorer.data.model.StorageScanProgress
 import org.librecx.explorer.data.repository.FileUtils
 import org.librecx.explorer.ui.components.CxIcons
 import org.librecx.explorer.ui.components.FileThumbnail
@@ -84,6 +87,7 @@ fun AnalyzerScreen(
     val emptyFoldersLabel = stringResource(R.string.analyzer_empty_folders)
     val totalReclaimable = remember(result.duplicateGroups) { result.duplicateGroups.sumOf { it.reclaimableBytes } }
     val totalJunkBytes = remember(result.junkFiles) { result.junkFiles.sumOf { it.size } }
+    val progress = result.progress
 
     Scaffold(
         topBar = {
@@ -95,7 +99,7 @@ fun AnalyzerScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onRescan, enabled = !result.isScanning) {
+                    IconButton(onClick = onRescan, enabled = progress == null) {
                         Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.analyzer_rescan))
                     }
                 }
@@ -109,14 +113,8 @@ fun AnalyzerScreen(
                 }
             }
 
-            if (result.isScanning) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        CircularProgressIndicator()
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(stringResource(R.string.analyzer_scanning))
-                    }
-                }
+            if (progress != null) {
+                AnalyzerProgress(progress)
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp),
@@ -296,6 +294,43 @@ fun AnalyzerScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AnalyzerProgress(progress: StorageScanProgress) {
+    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            val (title, detail) = when (progress) {
+                is StorageScanProgress.ScanningFiles -> {
+                    CircularProgressIndicator()
+                    stringResource(R.string.analyzer_scanning_files) to pluralStringResource(
+                        R.plurals.analyzer_scanned_files, progress.scannedFiles, progress.scannedFiles
+                    )
+                }
+                is StorageScanProgress.CheckingDuplicates -> {
+                    LinearProgressIndicator(progress = { progress.fraction }, modifier = Modifier.width(220.dp))
+                    val titleRes = if (progress.verifyingContents) {
+                        R.string.analyzer_verifying_duplicates
+                    } else {
+                        R.string.analyzer_checking_duplicates
+                    }
+                    stringResource(titleRes) to stringResource(
+                        R.string.analyzer_checked_files, progress.checkedFiles, progress.totalFiles
+                    )
+                }
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

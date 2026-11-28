@@ -81,7 +81,7 @@ Every release includes a matching `.sha256` file so you can verify integrity
 before installing:
 
 ```bash
-sha256sum -c LibreCX-0.3.0-release.apk.sha256
+sha256sum -c LibreCX-0.3.1-release.apk.sha256
 ```
 
 The app only requests permissions needed for the features you use: storage

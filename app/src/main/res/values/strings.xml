@@ -343,7 +343,14 @@
     <string name="analyzer_tab_large">Large (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicates (%1$d)</string>
     <string name="analyzer_tab_cleanup">Cleanup</string>
-    <string name="analyzer_scanning">Scanning folders, duplicates, and large files…</string>
+    <string name="analyzer_scanning_files">Scanning storage…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d file scanned</item>
+        <item quantity="other">%d files scanned</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Looking for duplicates…</string>
+    <string name="analyzer_verifying_duplicates">Verifying duplicate contents…</string>
+    <string name="analyzer_checked_files">%1$d of %2$d files checked</string>
     <string name="analyzer_used_size">%1$s used</string>
     <string name="analyzer_free_and_files">%1$s free · %2$d files</string>
     <string name="analyzer_largest_folders">Largest folders</string>

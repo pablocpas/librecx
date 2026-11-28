@@ -315,7 +315,14 @@
     <string name="analyzer_tab_large">Handiak (%1$d)</string>
     <string name="analyzer_tab_duplicates">Bikoiztuak (%1$d)</string>
     <string name="analyzer_tab_cleanup">Garbiketa</string>
-    <string name="analyzer_scanning">Karpetak, bikoiztuak eta fitxategi handiak eskaneatzen…</string>
+    <string name="analyzer_scanning_files">Biltegiratzea aztertzen…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fitxategi aztertuta</item>
+        <item quantity="other">%d fitxategi aztertuta</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Bikoiztuak bilatzen…</string>
+    <string name="analyzer_verifying_duplicates">Fitxategien edukia alderatzen…</string>
+    <string name="analyzer_checked_files">%2$d fitxategitik %1$d egiaztatu dira</string>
     <string name="analyzer_used_size">%1$s erabilita</string>
     <string name="analyzer_free_and_files">%1$s libre · %2$d fitxategi</string>
     <string name="analyzer_largest_folders">Karpeta handienak</string>

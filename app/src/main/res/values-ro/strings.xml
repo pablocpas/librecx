@@ -315,7 +315,15 @@
     <string name="analyzer_tab_large">Mari (%1$d)</string>
     <string name="analyzer_tab_duplicates">Duplicate (%1$d)</string>
     <string name="analyzer_tab_cleanup">Curățare</string>
-    <string name="analyzer_scanning">Se scanează dosarele, duplicatele și fișierele mari…</string>
+    <string name="analyzer_scanning_files">Se scanează spațiul de stocare…</string>
+    <plurals name="analyzer_scanned_files">
+        <item quantity="one">%d fișier scanat</item>
+        <item quantity="few">%d fișiere scanate</item>
+        <item quantity="other">%d de fișiere scanate</item>
+    </plurals>
+    <string name="analyzer_checking_duplicates">Se caută duplicate…</string>
+    <string name="analyzer_verifying_duplicates">Se compară conținutul fișierelor…</string>
+    <string name="analyzer_checked_files">%1$d din %2$d fișiere verificate</string>
     <string name="analyzer_used_size">%1$s utilizat</string>
     <string name="analyzer_free_and_files">%1$s liber · %2$d fișiere</string>
     <string name="analyzer_largest_folders">Cele mai mari dosare</string>
