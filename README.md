@@ -47,13 +47,16 @@ or its developers; all code and artwork are original.
     shuffle, and repeat;
   - image viewer with zoom, rotation, slideshow, and EXIF info;
   - text and code editor with search, word wrap, font sizing, and encoding
-    selection (UTF-8, ISO-8859-1, UTF-16).
+    selection (UTF-8, ISO-8859-1, UTF-16), plus a safe virtualized read-only
+    viewer and one-tap *Open with* handoff for large plain-text files.
 - **App manager**: browse installed apps, system apps, and APK files; back up
   APKs individually or in bulk; install split APKs; open, inspect, or uninstall
   apps.
 - **Storage analyzer & Recycle Bin**: visual breakdown of used space, largest
   folders and files, exact duplicate detection, temporary files, and empty
   folders; built-in Recycle Bin with safe restore.
+- **29 languages**: English by default plus 28 additional languages (including
+  RTL Arabic and per-app language selection on Android 13+).
 - **Privacy & on-device encryption**: no ads, no analytics, and no unsolicited
   background traffic. Saved server passwords and passphrases are encrypted
   locally on the device.
@@ -78,7 +81,7 @@ Every release includes a matching `.sha256` file so you can verify integrity
 before installing:
 
 ```bash
-sha256sum -c LibreCX-0.2.1-release.apk.sha256
+sha256sum -c LibreCX-0.3.0-release.apk.sha256
 ```
 
 The app only requests permissions needed for the features you use: storage
@@ -97,7 +100,7 @@ With the Android SDK installed (JDK 17+ and API 37):
 
 ### Tests
 
-- `./gradlew testDebugUnitTest`: runs the 9 JVM test suites (47 tests covering
+- `./gradlew testDebugUnitTest`: runs the 9 JVM test suites (49 tests covering
   file operations, archives, recycle bin, storage analyzer, embedded FTP/HTTP
   servers, WebDAV/SMB parsing, performance, and Compose UI layout checks). Runs
   without an emulator.
