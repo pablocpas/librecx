@@ -1,0 +1,2081 @@
+package org.librecx.explorer.ui.state
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.core.content.FileProvider
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import org.librecx.explorer.LibreCxApp
+import org.librecx.explorer.data.model.AppSettings
+import org.librecx.explorer.data.model.ArchiveEntryInfo
+import org.librecx.explorer.data.model.BatchRenameSpec
+import org.librecx.explorer.data.model.BookmarkItem
+import org.librecx.explorer.data.model.ClipboardOperation
+import org.librecx.explorer.data.model.ClipboardState
+import org.librecx.explorer.data.model.ConflictAction
+import org.librecx.explorer.data.model.ConflictPrompt
+import org.librecx.explorer.data.model.DiscoveredHost
+import org.librecx.explorer.data.model.ExifMetadata
+import org.librecx.explorer.data.model.FileCategory
+import org.librecx.explorer.data.model.FileItem
+import org.librecx.explorer.data.model.FileOperationProgress
+import org.librecx.explorer.data.model.FolderViewPref
+import org.librecx.explorer.data.model.FtpServerState
+import org.librecx.explorer.data.model.InstalledAppInfo
+import org.librecx.explorer.data.model.LibraryCategory
+import org.librecx.explorer.data.model.LibraryCategorySummary
+import org.librecx.explorer.data.model.MainTab
+import org.librecx.explorer.data.model.MediaFolderGroup
+import org.librecx.explorer.data.model.NetworkLocation
+import org.librecx.explorer.data.model.NetworkProtocol
+import org.librecx.explorer.data.model.NetworkServerMode
+import org.librecx.explorer.data.model.SearchFilter
+import org.librecx.explorer.data.model.SortField
+import org.librecx.explorer.data.model.SortOrder
+import org.librecx.explorer.data.model.StorageAnalysisResult
+import org.librecx.explorer.data.model.StorageBreakdown
+import org.librecx.explorer.data.model.StorageVolumeInfo
+import org.librecx.explorer.data.model.SystemTrashItem
+import org.librecx.explorer.data.model.ThemeMode
+import org.librecx.explorer.data.model.TrashEntry
+import org.librecx.explorer.data.model.ViewMode
+import org.librecx.explorer.data.repository.FileUtils
+import org.librecx.explorer.data.repository.MediaScannerHelper
+import org.librecx.explorer.data.repository.RemoteFileRepository
+import org.librecx.explorer.data.repository.SplitApkInstaller
+import org.librecx.explorer.data.repository.SystemTrashRepository
+import org.librecx.explorer.service.FtpServerService
+import java.io.File
+import java.nio.charset.Charset
+import java.util.UUID
+
+sealed interface ScreenDestination {
+    data object Home : ScreenDestination
+    data class LocalBrowser(val path: String, val rootLabel: String? = null) : ScreenDestination
+    data class LibraryCategoryView(
+        val category: LibraryCategory,
+        val folderPath: String? = null,
+        val folderTitle: String? = null
+    ) : ScreenDestination
+    data class SafBrowser(val title: String, val treeUri: String) : ScreenDestination
+    data class RemoteBrowser(val location: NetworkLocation, val currentPath: String) : ScreenDestination
+    data object AccessFromNetwork : ScreenDestination
+    data object Apps : ScreenDestination
+    data object RecycleBin : ScreenDestination
+    data object Analyzer : ScreenDestination
+    data object Settings : ScreenDestination
+}
+
+data class TextEditorState(
+    val file: File,
+    val content: String,
+    val charsetName: String = "UTF-8",
+    val isSaving: Boolean = false,
+    val remoteTarget: Pair<NetworkLocation, String>? = null
+)
+
+data class ImageViewerState(
+    val items: List<FileItem>,
+    val currentIndex: Int,
+    val exif: ExifMetadata? = null,
+    val remoteLocation: NetworkLocation? = null,
+    val resolvedLocalPath: String? = null,
+    val isLoadingRemote: Boolean = false
+)
+
+data class MediaPlayerState(
+    val items: List<FileItem>,
+    val currentIndex: Int,
+    val isVideo: Boolean
+)
+
+data class ArchivePreviewState(
+    val archiveFile: File,
+    val entries: List<ArchiveEntryInfo>,
+    val archiveSizeBytes: Long = 0L,
+    val isEncrypted: Boolean = entries.any { it.isEncrypted }
+)
+
+data class PropertiesState(
+    val item: FileItem,
+    val computedSize: Long,
+    val childFileCount: Int?,
+    val md5: String?,
+    val sha1: String?,
+    val sha256: String?,
+    val exif: ExifMetadata? = null,
+    val isComputingHash: Boolean = false,
+    val isCalculatingSize: Boolean = false
+)
+
+data class MainUiState(
+    val selectedTab: MainTab = MainTab.LOCAL,
+    val destination: ScreenDestination = ScreenDestination.Home,
+    val hasAllFilesAccess: Boolean = false,
+    val isRefreshingHome: Boolean = false,
+    val storageVolumes: List<StorageVolumeInfo> = emptyList(),
+    val quickBreakdown: StorageBreakdown = StorageBreakdown(),
+    val librarySummaries: List<LibraryCategorySummary> = emptyList(),
+    val libraryGroupedByFolder: Boolean = true,
+    val mediaFolderGroups: List<MediaFolderGroup> = emptyList(),
+    val trashCount: Int = 0,
+    val trashTotalBytes: Long = 0L,
+    val trashItems: List<TrashEntry> = emptyList(),
+    val systemTrashItems: List<SystemTrashItem> = emptyList(),
+    val browserItems: List<FileItem> = emptyList(),
+    val openLocations: List<ScreenDestination> = emptyList(),
+    val currentPathSpace: Pair<Long, Long>? = null,
+    val isBrowserLoading: Boolean = false,
+    val browserError: String? = null,
+    val selectedPaths: Set<String> = emptySet(),
+    val searchQuery: String = "",
+    val searchFilter: SearchFilter = SearchFilter(),
+    val isSearchActive: Boolean = false,
+    val isRecursiveSearch: Boolean = false,
+    val clipboard: ClipboardState? = null,
+    val operationProgress: FileOperationProgress? = null,
+    val conflictPrompt: ConflictPrompt? = null,
+    val apps: List<InstalledAppInfo> = emptyList(),
+    val apkFiles: List<FileItem> = emptyList(),
+    val showSystemApps: Boolean = false,
+    val hasUsageAccess: Boolean = false,
+    val isAppsLoading: Boolean = false,
+    val analysis: StorageAnalysisResult = StorageAnalysisResult(),
+    val discoveredHosts: List<DiscoveredHost> = emptyList(),
+    val isScanningLan: Boolean = false,
+    val textEditor: TextEditorState? = null,
+    val imageViewer: ImageViewerState? = null,
+    val mediaPlayer: MediaPlayerState? = null,
+    val archivePreview: ArchivePreviewState? = null,
+    val properties: PropertiesState? = null
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as LibreCxApp
+    private val settingsRepo = app.settingsRepository
+    private val localRepo = app.localFileRepository
+    private val trashRepo = app.recycleBinRepository
+    private val analyzerRepo = app.storageAnalyzerRepository
+    private val appRepo = app.appManagerRepository
+    private val remoteRepo = app.remoteFileRepository
+
+    private val _uiState = MutableStateFlow(MainUiState())
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    val settings: StateFlow<AppSettings> = settingsRepo.settingsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+
+    val bookmarks: StateFlow<List<BookmarkItem>> = settingsRepo.bookmarksFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val networkLocations: StateFlow<List<NetworkLocation>> = settingsRepo.networkLocationsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val folderViewPrefs: StateFlow<Map<String, FolderViewPref>> = settingsRepo.folderViewPrefsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val playbackPositions: StateFlow<Map<String, Long>> = settingsRepo.playbackPositionsFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+
+    val ftpServerState: StateFlow<FtpServerState> = FtpServerService.state
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    private data class CachedDir(
+        val items: List<FileItem>,
+        val dirLastModified: Long,
+        val sortSignature: String
+    )
+
+    private val backStack = ArrayDeque<ScreenDestination>()
+    private var browserLoadJob: Job? = null
+    private var childCountJob: Job? = null
+    private var activeTransferJob: Job? = null
+    private var propertiesJob: Job? = null
+    private var analyzerJob: Job? = null
+    private var cachedLibraryItems: List<FileItem> = emptyList()
+    private var pendingConflictDeferred: CompletableDeferred<Pair<ConflictAction, Boolean>>? = null
+    private var lastDashboardRefreshMs: Long = 0L
+
+    private val directoryCache = object : LinkedHashMap<String, CachedDir>(48, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedDir>?): Boolean = size > 40
+    }
+
+    private fun effectiveSettingsForPath(path: String): AppSettings {
+        val base = settings.value
+        val override = folderViewPrefs.value[path] ?: return base
+        return base.copy(
+            viewMode = override.viewMode,
+            sortField = override.sortField,
+            sortOrder = override.sortOrder
+        )
+    }
+
+    private fun currentSortSignature(s: AppSettings): String =
+        "${s.showHiddenFiles}|${s.sortField.name}|${s.sortOrder.name}|${s.foldersFirst}"
+
+    private fun invalidateDirCache(path: String? = null) {
+        if (path == null) directoryCache.clear() else directoryCache.remove(path)
+    }
+
+    init {
+        refreshDashboard(force = true)
+    }
+
+    fun emitMessage(msg: String) {
+        _messages.tryEmit(msg)
+    }
+
+    fun onPermissionStatusChanged() {
+        val currentAccess = localRepo.hasAllFilesAccess()
+        val accessChanged = currentAccess != _uiState.value.hasAllFilesAccess
+        val stale = System.currentTimeMillis() - lastDashboardRefreshMs > 25_000L
+        if (accessChanged || stale) {
+            refreshDashboard(force = true)
+            if (accessChanged) reloadDestination(_uiState.value.destination)
+        }
+    }
+
+    fun refreshDashboard(showPullRefresh: Boolean = false, force: Boolean = true) {
+        if (!force && System.currentTimeMillis() - lastDashboardRefreshMs < 10_000L) return
+        lastDashboardRefreshMs = System.currentTimeMillis()
+        viewModelScope.launch {
+            if (showPullRefresh) _uiState.update { it.copy(isRefreshingHome = true) }
+
+            // Phase 1 (< 5ms): StatFs volumes + trash metadata paint Storage Ring immediately on Frame 1
+            val hasAccess = localRepo.hasAllFilesAccess()
+            val volumes = localRepo.getStorageVolumes()
+            val trash = trashRepo.listTrash()
+            val primary = volumes.firstOrNull { it.isPrimary } ?: volumes.firstOrNull()
+
+            _uiState.update {
+                it.copy(
+                    hasAllFilesAccess = hasAccess,
+                    storageVolumes = volumes,
+                    trashCount = trash.size,
+                    trashTotalBytes = trash.sumOf { t -> t.sizeBytes },
+                    trashItems = trash,
+                    quickBreakdown = it.quickBreakdown.copy(
+                        totalBytes = primary?.totalBytes ?: 0L,
+                        usedBytes = primary?.usedBytes ?: 0L,
+                        freeBytes = primary?.freeBytes ?: 0L
+                    )
+                )
+            }
+
+            // Phase 2: Parallel zero-allocation MediaStore summary aggregation
+            val summaries = localRepo.getLibrarySummaries()
+            val imgBytes = summaries.firstOrNull { it.category == LibraryCategory.IMAGES }?.totalBytes ?: 0L
+            val vidBytes = summaries.firstOrNull { it.category == LibraryCategory.VIDEOS }?.totalBytes ?: 0L
+            val audBytes = summaries.firstOrNull { it.category == LibraryCategory.AUDIO }?.totalBytes ?: 0L
+            val docBytes = summaries.firstOrNull { it.category == LibraryCategory.DOCUMENTS }?.totalBytes ?: 0L
+            val arcBytes = (summaries.firstOrNull { it.category == LibraryCategory.ARCHIVES }?.totalBytes ?: 0L) +
+                (summaries.firstOrNull { it.category == LibraryCategory.APKS }?.totalBytes ?: 0L)
+            val used = primary?.usedBytes ?: 0L
+            val known = imgBytes + vidBytes + audBytes + docBytes + arcBytes
+            val appsAndOther = (used - known).coerceAtLeast(0L)
+
+            _uiState.update {
+                it.copy(
+                    isRefreshingHome = false,
+                    librarySummaries = summaries,
+                    quickBreakdown = StorageBreakdown(
+                        totalBytes = primary?.totalBytes ?: 0L,
+                        usedBytes = used,
+                        freeBytes = primary?.freeBytes ?: 0L,
+                        imagesBytes = imgBytes,
+                        videosBytes = vidBytes,
+                        audioBytes = audBytes,
+                        documentsBytes = docBytes,
+                        archivesAndApksBytes = arcBytes,
+                        appsBytes = appsAndOther,
+                        otherBytes = 0L
+                    )
+                )
+            }
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        _uiState.update { it.copy(selectedTab = tab) }
+    }
+
+    fun goHome() {
+        backStack.clear()
+        _uiState.update {
+            it.copy(
+                destination = ScreenDestination.Home,
+                selectedPaths = emptySet(),
+                isSearchActive = false,
+                searchQuery = "",
+                searchFilter = SearchFilter(),
+                browserError = null
+            )
+        }
+        refreshDashboard()
+    }
+
+    private fun navigateTo(dest: ScreenDestination, pushCurrent: Boolean = true) {
+        val current = _uiState.value.destination
+        if (pushCurrent && current != dest) backStack.addLast(current)
+        _uiState.update {
+            it.copy(
+                destination = dest,
+                selectedPaths = emptySet(),
+                isSearchActive = false,
+                searchQuery = "",
+                searchFilter = SearchFilter(),
+                browserError = null
+            )
+        }
+    }
+
+    fun canNavigateBack(): Boolean {
+        val state = _uiState.value
+        return state.selectedPaths.isNotEmpty() ||
+            state.isSearchActive ||
+            state.destination != ScreenDestination.Home ||
+            backStack.isNotEmpty()
+    }
+
+    fun navigateUpOneLevel(): Boolean {
+        return when (val dest = _uiState.value.destination) {
+            is ScreenDestination.LocalBrowser -> {
+                val rootPath = localRepo.primaryStorageRoot().absolutePath
+                val parent = File(dest.path).parentFile
+                if (parent != null && dest.path != rootPath && dest.path != "/" && parent.canRead()) {
+                    openLocalDirectory(parent.absolutePath, pushToStack = false)
+                    true
+                } else {
+                    navigateBack()
+                }
+            }
+            is ScreenDestination.RemoteBrowser -> {
+                val clean = dest.currentPath.trimEnd('/')
+                if (clean.isNotEmpty() && clean != "/" && clean != dest.location.basePath.trimEnd('/')) {
+                    val parent = clean.substringBeforeLast('/', "").ifEmpty { "/" }
+                    openRemoteLocation(dest.location, parent, pushToStack = false)
+                    true
+                } else {
+                    navigateBack()
+                }
+            }
+            else -> navigateBack()
+        }
+    }
+
+    fun navigateBack(): Boolean {
+        val state = _uiState.value
+        if (state.selectedPaths.isNotEmpty()) {
+            clearSelection()
+            return true
+        }
+        if (state.isSearchActive) {
+            closeSearch()
+            return true
+        }
+        when (val dest = state.destination) {
+            is ScreenDestination.LocalBrowser -> {
+                val rootPath = localRepo.primaryStorageRoot().absolutePath
+                val parent = File(dest.path).parentFile
+                if (parent != null && dest.path != rootPath && dest.path != "/" && parent.canRead()) {
+                    openLocalDirectory(parent.absolutePath, pushToStack = false)
+                    return true
+                }
+            }
+            is ScreenDestination.LibraryCategoryView -> {
+                if (dest.folderPath != null) {
+                    _uiState.update {
+                        it.copy(
+                            destination = ScreenDestination.LibraryCategoryView(dest.category),
+                            browserItems = cachedLibraryItems,
+                            selectedPaths = emptySet()
+                        )
+                    }
+                    return true
+                }
+            }
+            is ScreenDestination.RemoteBrowser -> {
+                val clean = dest.currentPath.trimEnd('/')
+                if (clean.isNotEmpty() && clean != "/" && clean != dest.location.basePath.trimEnd('/')) {
+                    val parent = clean.substringBeforeLast('/', "").ifEmpty { "/" }
+                    openRemoteLocation(dest.location, parent, pushToStack = false)
+                    return true
+                }
+            }
+            else -> Unit
+        }
+
+        if (backStack.isNotEmpty()) {
+            val prev = backStack.removeLast()
+            _uiState.update {
+                it.copy(
+                    destination = prev,
+                    selectedPaths = emptySet(),
+                    isSearchActive = false,
+                    searchQuery = "",
+                    searchFilter = SearchFilter(),
+                    browserError = null
+                )
+            }
+            reloadDestination(prev)
+            return true
+        }
+        if (state.destination != ScreenDestination.Home) {
+            goHome()
+            return true
+        }
+        return false
+    }
+
+    fun refreshCurrentBrowser() {
+        val dest = _uiState.value.destination
+        if (dest is ScreenDestination.LocalBrowser) invalidateDirCache(dest.path)
+        reloadDestination(dest)
+    }
+
+    private fun reloadDestination(dest: ScreenDestination) {
+        when (dest) {
+            ScreenDestination.Home -> refreshDashboard()
+            is ScreenDestination.LocalBrowser -> loadLocalDirectory(dest.path)
+            is ScreenDestination.LibraryCategoryView -> loadLibraryCategory(dest.category, dest.folderPath)
+            is ScreenDestination.SafBrowser -> loadSafTree(dest.treeUri)
+            is ScreenDestination.RemoteBrowser -> loadRemoteDirectory(dest.location, dest.currentPath)
+            ScreenDestination.AccessFromNetwork -> Unit
+            ScreenDestination.Apps -> loadInstalledApps()
+            ScreenDestination.RecycleBin -> loadTrash()
+            ScreenDestination.Analyzer -> Unit
+            ScreenDestination.Settings -> Unit
+        }
+    }
+
+    fun openGlobalSearch() {
+        val root = localRepo.primaryStorageRoot().absolutePath
+        navigateTo(ScreenDestination.LocalBrowser(root))
+        loadLocalDirectory(root)
+        _uiState.update { it.copy(isSearchActive = true, isRecursiveSearch = true) }
+    }
+
+    fun openPrimaryStorage() = openLocalDirectory(localRepo.primaryStorageRoot().absolutePath)
+    fun openDownloads() = openLocalDirectory(localRepo.downloadsDirectory().absolutePath)
+    fun openAccessFromNetwork() = navigateTo(ScreenDestination.AccessFromNetwork)
+
+    private fun openLocationKey(dest: ScreenDestination): String? = when (dest) {
+        is ScreenDestination.LocalBrowser -> "local:${dest.path}"
+        is ScreenDestination.RemoteBrowser -> "remote:${dest.location.id}:${dest.currentPath}"
+        else -> null
+    }
+
+    private fun trackOpenLocation(dest: ScreenDestination) {
+        val key = openLocationKey(dest) ?: return
+        _uiState.update { st ->
+            val updated = buildList {
+                add(dest)
+                for (existing in st.openLocations) {
+                    if (openLocationKey(existing) != key && size < 8) {
+                        add(existing)
+                    }
+                }
+            }
+            st.copy(openLocations = updated)
+        }
+    }
+
+    fun switchToOpenLocation(dest: ScreenDestination) {
+        when (dest) {
+            is ScreenDestination.LocalBrowser -> openLocalDirectory(dest.path, pushToStack = true)
+            is ScreenDestination.RemoteBrowser -> openRemoteLocation(dest.location, dest.currentPath, pushToStack = true)
+            else -> Unit
+        }
+    }
+
+    fun removeOpenLocation(dest: ScreenDestination) {
+        val key = openLocationKey(dest) ?: return
+        _uiState.update { st ->
+            st.copy(openLocations = st.openLocations.filterNot { openLocationKey(it) == key })
+        }
+    }
+
+    fun openLocalDirectory(path: String, pushToStack: Boolean = true) {
+        val current = _uiState.value.destination
+        val shouldPush = pushToStack && current !is ScreenDestination.LocalBrowser
+        val newDest = ScreenDestination.LocalBrowser(path)
+        if (shouldPush && current != newDest) {
+            backStack.addLast(current)
+        }
+
+        val s = effectiveSettingsForPath(path)
+        val sig = currentSortSignature(s)
+        val cached = directoryCache[path]?.takeIf { it.sortSignature == sig }
+
+        // Instant synchronous state swap: 0ms if cached, ZERO LazyColumn unmount/spinner flicker!
+        _uiState.update {
+            it.copy(
+                destination = newDest,
+                browserItems = cached?.items ?: it.browserItems,
+                isBrowserLoading = false,
+                selectedPaths = emptySet(),
+                isSearchActive = false,
+                searchQuery = "",
+                searchFilter = SearchFilter(),
+                browserError = null
+            )
+        }
+        trackOpenLocation(newDest)
+        loadLocalDirectory(path, cached)
+    }
+
+    private fun loadLocalDirectory(path: String, cached: CachedDir? = null) {
+        browserLoadJob?.cancel()
+        childCountJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            val s = effectiveSettingsForPath(path)
+            val sig = currentSortSignature(s)
+
+            // Only show a spinner if disk read actually takes >140ms (never flashes on normal folders!)
+            val spinnerJob = if (cached == null) {
+                launch {
+                    delay(140L)
+                    _uiState.update { it.copy(isBrowserLoading = true) }
+                }
+            } else null
+
+            val (dirModified, pathSpace) = withContext(Dispatchers.IO) {
+                File(path).lastModified() to localRepo.getPathStorageSpace(path)
+            }
+
+            if (cached != null && cached.dirLastModified == dirModified && dirModified > 0L) {
+                spinnerJob?.cancel()
+                _uiState.update { it.copy(currentPathSpace = pathSpace, isBrowserLoading = false) }
+                return@launch
+            }
+
+            val items = localRepo.listDirectory(path, s.showHiddenFiles, s.sortField, s.sortOrder, s.foldersFirst)
+            spinnerJob?.cancel()
+            directoryCache[path] = CachedDir(items, dirModified, sig)
+
+            _uiState.update {
+                it.copy(
+                    browserItems = items,
+                    currentPathSpace = pathSpace,
+                    isBrowserLoading = false,
+                    browserError = null
+                )
+            }
+
+            // Enrich visible subfolder counts asynchronously AFTER directory is already rendered!
+            val subDirs = items.asSequence().filter { it.isDirectory }.map { it.path }.take(40).toList()
+            if (subDirs.isNotEmpty()) {
+                childCountJob = launch {
+                    val counts = localRepo.countImmediateChildrenFast(subDirs)
+                    if (counts.isEmpty()) return@launch
+                    val enriched = items.map { item ->
+                        if (item.isDirectory) {
+                            val c = counts[item.path]
+                            if (c != null) item.copy(childCount = c) else item
+                        } else item
+                    }
+                    directoryCache[path] = CachedDir(enriched, dirModified, sig)
+                    _uiState.update { state ->
+                        if ((state.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                            state.copy(browserItems = enriched)
+                        } else state
+                    }
+                }
+            }
+        }
+    }
+
+    fun openLibraryCategory(category: LibraryCategory) {
+        val defaultGroup = category in setOf(
+            LibraryCategory.IMAGES, LibraryCategory.VIDEOS, LibraryCategory.AUDIO, LibraryCategory.DOCUMENTS
+        )
+        navigateTo(ScreenDestination.LibraryCategoryView(category))
+        _uiState.update { it.copy(libraryGroupedByFolder = defaultGroup) }
+        loadLibraryCategory(category, null)
+    }
+
+    fun toggleLibraryGrouping(grouped: Boolean) = _uiState.update { it.copy(libraryGroupedByFolder = grouped) }
+
+    fun openLibraryMediaFolder(group: MediaFolderGroup) {
+        val dest = _uiState.value.destination as? ScreenDestination.LibraryCategoryView ?: return
+        _uiState.update {
+            it.copy(
+                destination = ScreenDestination.LibraryCategoryView(dest.category, group.folderPath, group.folderName),
+                browserItems = group.items,
+                selectedPaths = emptySet()
+            )
+        }
+    }
+
+    private fun loadLibraryCategory(category: LibraryCategory, folderPath: String?) {
+        browserLoadJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
+            val allItems = localRepo.queryLibraryCategory(category)
+            cachedLibraryItems = allItems
+            val (groups, visibleItems) = withContext(Dispatchers.Default) {
+                val g = allItems
+                    .groupBy { item -> File(item.path).parentFile?.absolutePath ?: "/" }
+                    .map { (parentPath, groupItems) ->
+                        MediaFolderGroup(
+                            folderPath = parentPath,
+                            folderName = File(parentPath).name.ifBlank { "Almacenamiento" },
+                            items = groupItems,
+                            totalBytes = groupItems.sumOf { it.size },
+                            latestModified = groupItems.maxOfOrNull { it.lastModified } ?: 0L,
+                            previewItem = groupItems.firstOrNull()
+                        )
+                    }
+                    .sortedByDescending { it.latestModified }
+
+                val vis = if (folderPath != null) {
+                    allItems.filter { File(it.path).parentFile?.absolutePath == folderPath }
+                } else {
+                    allItems
+                }
+                g to vis
+            }
+            _uiState.update { it.copy(browserItems = visibleItems, mediaFolderGroups = groups, isBrowserLoading = false) }
+        }
+    }
+
+    fun openSafTree(title: String, treeUri: String) {
+        navigateTo(ScreenDestination.SafBrowser(title, treeUri))
+        loadSafTree(treeUri)
+    }
+
+    private fun loadSafTree(treeUri: String) {
+        browserLoadJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
+            val items = localRepo.listSafTree(treeUri)
+            _uiState.update { it.copy(browserItems = items, isBrowserLoading = false) }
+        }
+    }
+
+    fun openRemoteLocation(location: NetworkLocation, path: String = location.basePath, pushToStack: Boolean = true) {
+        if (location.protocol == NetworkProtocol.SAF_CLOUD && !location.treeUri.isNullOrBlank()) {
+            openSafTree(location.name, location.treeUri)
+            return
+        }
+        val current = _uiState.value.destination
+        val shouldPush = pushToStack && current !is ScreenDestination.RemoteBrowser
+        val remoteDest = ScreenDestination.RemoteBrowser(location, path)
+        navigateTo(remoteDest, pushCurrent = shouldPush)
+        trackOpenLocation(remoteDest)
+        loadRemoteDirectory(location, path)
+    }
+
+    private fun loadRemoteDirectory(location: NetworkLocation, path: String) {
+        browserLoadJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
+            remoteRepo.listRemoteDirectory(location, path).fold(
+                onSuccess = { items -> _uiState.update { it.copy(browserItems = items, isBrowserLoading = false) } },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            browserItems = emptyList(),
+                            isBrowserLoading = false,
+                            browserError = err.message ?: "Error al conectar con ${location.name}"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openApps() {
+        navigateTo(ScreenDestination.Apps)
+        loadInstalledApps()
+    }
+
+    fun toggleShowSystemApps(show: Boolean) {
+        _uiState.update { it.copy(showSystemApps = show) }
+        loadInstalledApps()
+    }
+
+    fun loadInstalledApps() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isAppsLoading = true, hasUsageAccess = appRepo.hasUsageStatsAccess()) }
+            val list = appRepo.getInstalledApps(_uiState.value.showSystemApps)
+            val apks = localRepo.queryLibraryCategory(LibraryCategory.APKS)
+            _uiState.update { it.copy(apps = list, apkFiles = apks, isAppsLoading = false, hasUsageAccess = appRepo.hasUsageStatsAccess()) }
+        }
+    }
+
+    fun backupAppApk(appInfo: InstalledAppInfo) {
+        viewModelScope.launch {
+            appRepo.backupApk(appInfo).fold(
+                onSuccess = { file -> emitMessage("APK guardado en Descargas/LibreCX_Backups/${file.name}") },
+                onFailure = { emitMessage("Error al extraer APK: ${it.message}") }
+            )
+        }
+    }
+
+    fun backupMultipleApks(appsToBackup: List<InstalledAppInfo>) {
+        viewModelScope.launch {
+            var count = 0
+            for (appInfo in appsToBackup) {
+                appRepo.backupApk(appInfo).onSuccess { count++ }
+            }
+            emitMessage("$count APK(s) guardados en Descargas/LibreCX_Backups")
+        }
+    }
+
+    fun shareAppApks(appsToShare: List<InstalledAppInfo>) {
+        if (appsToShare.isEmpty()) return
+        viewModelScope.launch {
+            val sharedFiles = withContext(Dispatchers.IO) {
+                val shareDir = File(app.cacheDir, "shared_apks").apply { mkdirs() }
+                appsToShare.mapNotNull { info ->
+                    runCatching {
+                        val src = File(info.apkPath)
+                        if (!src.exists()) return@runCatching null
+                        val safe = info.name.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                        val dst = File(shareDir, "${safe}_v${info.versionName}.apk")
+                        src.copyTo(dst, overwrite = true)
+                        FileUtils.toFileItem(dst, includeChildCount = false)
+                    }.getOrNull()
+                }
+            }
+            if (sharedFiles.isEmpty()) {
+                emitMessage("No se pudo preparar el archivo APK para compartir")
+            } else {
+                shareItems(sharedFiles)
+            }
+        }
+    }
+
+    fun openRecycleBin() {
+        navigateTo(ScreenDestination.RecycleBin)
+        loadTrash()
+    }
+
+    fun loadTrash() {
+        viewModelScope.launch {
+            val items = trashRepo.listTrash()
+            val sysItems = SystemTrashRepository.listSystemTrash(app)
+            _uiState.update {
+                it.copy(
+                    trashItems = items,
+                    trashCount = items.size,
+                    trashTotalBytes = items.sumOf { t -> t.sizeBytes },
+                    systemTrashItems = sysItems
+                )
+            }
+        }
+    }
+
+    fun loadSystemTrash() {
+        viewModelScope.launch {
+            val sysItems = SystemTrashRepository.listSystemTrash(app)
+            _uiState.update { it.copy(systemTrashItems = sysItems) }
+        }
+    }
+
+    fun restoreTrashItem(entry: TrashEntry) {
+        viewModelScope.launch {
+            trashRepo.restore(entry).fold(
+                onSuccess = { restored ->
+                    MediaScannerHelper.scanFile(app, restored)
+                    emitMessage("Restaurado: ${restored.name}")
+                    loadTrash()
+                },
+                onFailure = { emitMessage("No se pudo restaurar: ${it.message}") }
+            )
+        }
+    }
+
+    fun deleteTrashItemPermanently(entry: TrashEntry) {
+        viewModelScope.launch {
+            trashRepo.deletePermanently(entry).fold(
+                onSuccess = { emitMessage("Eliminado permanentemente"); loadTrash() },
+                onFailure = { emitMessage("Error: ${it.message}") }
+            )
+        }
+    }
+
+    fun emptyTrash() {
+        viewModelScope.launch {
+            trashRepo.emptyTrash().fold(
+                onSuccess = { count -> emitMessage("Papelera vaciada ($count elementos)"); loadTrash() },
+                onFailure = { emitMessage("Error al vaciar papelera: ${it.message}") }
+            )
+        }
+    }
+
+    fun openAnalyzer(targetPath: String? = null) {
+        navigateTo(ScreenDestination.Analyzer)
+        runStorageAnalysis(targetPath)
+    }
+
+    fun runStorageAnalysis(targetPath: String? = null) {
+        analyzerJob?.cancel()
+        analyzerJob = viewModelScope.launch {
+            _uiState.update { it.copy(analysis = it.analysis.copy(isScanning = true)) }
+            val trashPath = File(app.getExternalFilesDir(null) ?: app.filesDir, ".librecx_trash").absolutePath
+            val root = if (targetPath != null) File(targetPath) else localRepo.primaryStorageRoot()
+            val result = analyzerRepo.analyze(rootDir = root, skipTrashPath = trashPath)
+            _uiState.update {
+                it.copy(
+                    analysis = result,
+                    quickBreakdown = if (targetPath == null) result.breakdown else it.quickBreakdown
+                )
+            }
+        }
+    }
+
+    fun cleanFilesFromAnalyzer(items: List<FileItem>, label: String) {
+        viewModelScope.launch {
+            val files = items.map { File(it.path) }
+            val result = if (settings.value.useRecycleBin) trashRepo.moveToTrash(files) else localRepo.deletePermanently(files)
+            result.fold(
+                onSuccess = { count ->
+                    emitMessage("$label: $count elementos limpiados")
+                    runStorageAnalysis()
+                    refreshDashboard()
+                },
+                onFailure = { emitMessage("Error al limpiar: ${it.message}") }
+            )
+        }
+    }
+
+    fun openSettings() = navigateTo(ScreenDestination.Settings)
+
+    // ---- Selection & Search ----
+
+    fun toggleSelection(path: String) {
+        _uiState.update { state ->
+            val updated = state.selectedPaths.toMutableSet()
+            if (!updated.add(path)) updated.remove(path)
+            state.copy(selectedPaths = updated)
+        }
+    }
+
+    fun selectAll() {
+        _uiState.update { state -> state.copy(selectedPaths = state.browserItems.map { it.path }.toSet()) }
+    }
+
+    /** Exact CX Explorer `menu_select_range`: selects everything between first and last selected item! */
+    fun selectRange() {
+        _uiState.update { state ->
+            val list = state.browserItems
+            val indices = list.mapIndexedNotNull { idx, item -> if (item.path in state.selectedPaths) idx else null }
+            if (indices.size < 2) {
+                emitMessage("Selecciona el primer y último elemento del rango")
+                return@update state
+            }
+            val start = indices.first()
+            val end = indices.last()
+            val ranged = list.subList(start, end + 1).map { it.path }.toSet()
+            state.copy(selectedPaths = state.selectedPaths + ranged)
+        }
+    }
+
+    fun clearSelection() = _uiState.update { it.copy(selectedPaths = emptySet()) }
+
+    fun setSearchActive(active: Boolean) {
+        if (!active) closeSearch() else _uiState.update { it.copy(isSearchActive = true) }
+    }
+
+    fun closeSearch() {
+        _uiState.update {
+            it.copy(isSearchActive = false, searchQuery = "", searchFilter = SearchFilter(), isRecursiveSearch = false)
+        }
+        reloadDestination(_uiState.value.destination)
+    }
+
+    fun updateSearch(query: String, recursive: Boolean = _uiState.value.isRecursiveSearch, filter: SearchFilter = _uiState.value.searchFilter) {
+        _uiState.update { it.copy(searchQuery = query, isRecursiveSearch = recursive, searchFilter = filter) }
+        val dest = _uiState.value.destination
+        if (dest is ScreenDestination.LocalBrowser && recursive && (query.length >= 2 || filter.isActive)) {
+            browserLoadJob?.cancel()
+            browserLoadJob = viewModelScope.launch {
+                delay(220L)
+                _uiState.update { it.copy(isBrowserLoading = true) }
+                val matches = localRepo.searchDirectory(dest.path, query, settings.value.showHiddenFiles, filter)
+                _uiState.update { it.copy(browserItems = matches, isBrowserLoading = false) }
+            }
+        } else if (dest is ScreenDestination.LocalBrowser && query.isEmpty() && !filter.isActive) {
+            loadLocalDirectory(dest.path)
+        }
+    }
+
+    // ---- File Open / Built-in Apps ----
+
+    fun onFileClick(item: FileItem) {
+        if (_uiState.value.selectedPaths.isNotEmpty()) {
+            toggleSelection(item.path)
+            return
+        }
+        val dest = _uiState.value.destination
+        if (item.isDirectory) {
+            when (dest) {
+                is ScreenDestination.LocalBrowser -> openLocalDirectory(item.path)
+                is ScreenDestination.SafBrowser -> openSafTree(item.name, item.path)
+                is ScreenDestination.RemoteBrowser -> openRemoteLocation(dest.location, item.path)
+                else -> openLocalDirectory(item.path)
+            }
+            return
+        }
+
+        if (dest is ScreenDestination.RemoteBrowser) {
+            val s = settings.value
+            val isRemoteVideo = item.category == FileCategory.VIDEO && s.useInternalVideoPlayer
+            val isRemoteAudio = item.category == FileCategory.AUDIO && s.useInternalMusicPlayer
+            val isRemoteImage = item.category == FileCategory.IMAGE && s.useInternalImageViewer
+            when {
+                isRemoteVideo || isRemoteAudio -> openRemoteMediaPlayer(dest.location, item, isVideo = isRemoteVideo)
+                isRemoteImage -> openRemoteImageViewer(dest.location, item)
+                else -> openRemoteFileOnTheFly(dest.location, item)
+            }
+            return
+        }
+
+        val s = settings.value
+        val file = File(item.path)
+        when {
+            SplitApkInstaller.isInstallablePackage(item.name) && item.contentUri == null -> installPackageFile(file)
+            FileUtils.isArchiveFile(item.name) && item.contentUri == null -> openArchivePreview(file)
+            item.category == FileCategory.IMAGE && s.useInternalImageViewer -> openInternalImageViewer(item)
+            item.category == FileCategory.VIDEO && s.useInternalVideoPlayer -> openInternalMediaPlayer(item, isVideo = true)
+            item.category == FileCategory.AUDIO && s.useInternalMusicPlayer -> openInternalMediaPlayer(item, isVideo = false)
+            FileUtils.isEditableTextFile(item.name) && s.useInternalTextEditor && item.contentUri == null && item.size <= 1_000_000L -> {
+                openTextEditor(file)
+            }
+            else -> openWithExternalApp(item)
+        }
+    }
+
+    fun installOrOpenApk(item: FileItem) {
+        if (SplitApkInstaller.isInstallablePackage(item.name) && item.contentUri == null) {
+            installPackageFile(File(item.path))
+        } else {
+            openWithExternalApp(item)
+        }
+    }
+
+    fun installPackageFile(file: File) {
+        viewModelScope.launch {
+            emitMessage("Preparando instalación de ${file.name}...")
+            SplitApkInstaller.installPackage(app, file).onFailure { err ->
+                emitMessage("Error al instalar: ${err.message}")
+            }
+        }
+    }
+
+    private fun openRemoteMediaPlayer(location: NetworkLocation, item: FileItem, isVideo: Boolean) {
+        val targetCat = if (isVideo) FileCategory.VIDEO else FileCategory.AUDIO
+        val rawPlaylist = _uiState.value.browserItems
+            .filter { !it.isDirectory && it.category == targetCat }
+            .ifEmpty { listOf(item) }
+        val streamingList = rawPlaylist.map { entry ->
+            entry.copy(contentUri = RemoteFileRepository.buildRemoteMediaUriString(location.id, entry.path))
+        }
+        val idx = rawPlaylist.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+        _uiState.update { it.copy(mediaPlayer = MediaPlayerState(items = streamingList, currentIndex = idx, isVideo = isVideo)) }
+    }
+
+    fun lookupNetworkLocation(locationId: String): NetworkLocation? {
+        val fromSaved = networkLocations.value.firstOrNull { it.id == locationId }
+        if (fromSaved != null) return fromSaved
+        return (_uiState.value.destination as? ScreenDestination.RemoteBrowser)
+            ?.location
+            ?.takeIf { it.id == locationId }
+    }
+
+    fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        when (intent.action) {
+            ACTION_OPEN_SECTION -> {
+                when (intent.getStringExtra(EXTRA_SECTION)) {
+                    "downloads" -> openDownloads()
+                    "ftp" -> openAccessFromNetwork()
+                    "analyzer" -> openAnalyzer()
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val data = intent.data ?: return
+                if (data.scheme == "file") {
+                    val path = data.path ?: return
+                    val f = File(path)
+                    when {
+                        f.isDirectory -> openLocalDirectory(path)
+                        FileUtils.isArchiveFile(f.name) -> openArchivePreview(f)
+                        FileUtils.isEditableTextFile(f.name) -> openTextEditor(f)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun openInternalImageViewer(item: FileItem) {
+        val images = _uiState.value.browserItems.filter { !it.isDirectory && it.category == FileCategory.IMAGE }
+        val list = images.ifEmpty { listOf(item) }
+        val idx = list.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+        _uiState.update { it.copy(imageViewer = ImageViewerState(items = list, currentIndex = idx, resolvedLocalPath = item.path)) }
+        loadExifForImageViewer(list[idx], remoteLocation = null)
+    }
+
+    private fun openRemoteImageViewer(location: NetworkLocation, item: FileItem) {
+        val images = _uiState.value.browserItems.filter { !it.isDirectory && it.category == FileCategory.IMAGE }
+        val list = images.ifEmpty { listOf(item) }
+        val idx = list.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+        _uiState.update {
+            it.copy(
+                imageViewer = ImageViewerState(
+                    items = list,
+                    currentIndex = idx,
+                    remoteLocation = location,
+                    isLoadingRemote = true
+                )
+            )
+        }
+        loadExifForImageViewer(list[idx], remoteLocation = location)
+    }
+
+    private fun loadExifForImageViewer(item: FileItem, remoteLocation: NetworkLocation?) {
+        viewModelScope.launch {
+            if (remoteLocation != null) {
+                val cachedFile = withContext(Dispatchers.IO) {
+                    val cacheDir = File(app.cacheDir, "remote_img_cache").apply { mkdirs() }
+                    val ext = item.name.substringAfterLast('.', "jpg").take(6)
+                    val target = File(cacheDir, "${(remoteLocation.id + item.path).hashCode().toUInt()}.$ext")
+                    if (!target.exists() || target.length() == 0L) {
+                        remoteRepo.downloadRemoteFile(remoteLocation, item.path, target).getOrNull()
+                    } else target
+                }
+                val exif = if (cachedFile != null) withContext(Dispatchers.IO) { FileUtils.readExifMetadata(cachedFile) } else null
+                _uiState.update { st ->
+                    val cur = st.imageViewer ?: return@update st
+                    if (cur.items.getOrNull(cur.currentIndex)?.path == item.path) {
+                        st.copy(
+                            imageViewer = cur.copy(
+                                exif = exif,
+                                resolvedLocalPath = cachedFile?.absolutePath,
+                                isLoadingRemote = false
+                            )
+                        )
+                    } else st
+                }
+            } else {
+                val exif = withContext(Dispatchers.IO) { FileUtils.readExifMetadata(File(item.path)) }
+                _uiState.update { st ->
+                    val cur = st.imageViewer ?: return@update st
+                    if (cur.items.getOrNull(cur.currentIndex)?.path == item.path) {
+                        st.copy(imageViewer = cur.copy(exif = exif, resolvedLocalPath = item.path, isLoadingRemote = false))
+                    } else st
+                }
+            }
+        }
+    }
+
+    fun setImageViewerIndex(index: Int) {
+        val viewer = _uiState.value.imageViewer ?: return
+        val clamped = index.coerceIn(0, viewer.items.lastIndex)
+        val nextItem = viewer.items[clamped]
+        _uiState.update {
+            it.copy(
+                imageViewer = viewer.copy(
+                    currentIndex = clamped,
+                    exif = null,
+                    resolvedLocalPath = if (viewer.remoteLocation == null) nextItem.path else null,
+                    isLoadingRemote = viewer.remoteLocation != null
+                )
+            )
+        }
+        loadExifForImageViewer(nextItem, viewer.remoteLocation)
+    }
+
+    fun setImageAsWallpaper(file: File) {
+        runCatching {
+            val uri = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_ATTACH_DATA).apply {
+                setDataAndType(uri, "image/*")
+                putExtra("mimeType", "image/*")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Establecer como fondo de pantalla").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            emitMessage("No se pudo abrir el selector de fondo de pantalla")
+        }
+    }
+
+    fun saveVideoPlaybackPosition(mediaKey: String, positionMs: Long, durationMs: Long) {
+        viewModelScope.launch {
+            val shouldClear = durationMs > 0L && (positionMs < 5_000L || positionMs > (durationMs * 0.94).toLong())
+            settingsRepo.savePlaybackPosition(mediaKey, if (shouldClear) 0L else positionMs)
+        }
+    }
+
+    fun closeImageViewer() = _uiState.update { it.copy(imageViewer = null) }
+
+    fun openInternalMediaPlayer(item: FileItem, isVideo: Boolean) {
+        val targetCat = if (isVideo) FileCategory.VIDEO else FileCategory.AUDIO
+        val playlist = _uiState.value.browserItems.filter { !it.isDirectory && it.category == targetCat }
+        val list = playlist.ifEmpty { listOf(item) }
+        val idx = list.indexOfFirst { it.path == item.path }.coerceAtLeast(0)
+        _uiState.update { it.copy(mediaPlayer = MediaPlayerState(items = list, currentIndex = idx, isVideo = isVideo)) }
+    }
+
+    fun setMediaPlayerIndex(index: Int) {
+        _uiState.update { st ->
+            val mp = st.mediaPlayer ?: return@update st
+            st.copy(mediaPlayer = mp.copy(currentIndex = index.coerceIn(0, mp.items.lastIndex)))
+        }
+    }
+
+    fun closeMediaPlayer() = _uiState.update { it.copy(mediaPlayer = null) }
+
+    fun openWithExternalApp(item: FileItem, overrideMimeType: String? = null) {
+        runCatching {
+            val uri = if (!item.contentUri.isNullOrBlank()) {
+                Uri.parse(item.contentUri)
+            } else {
+                FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(item.path))
+            }
+            val mime = overrideMimeType ?: item.mimeType.ifBlank { FileUtils.guessMimeType(item.name, item.isDirectory) }
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mime)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Abrir con").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure {
+            emitMessage("No hay ninguna aplicación disponible para abrir ${item.name}")
+        }
+    }
+
+    fun openParentLocation(item: FileItem) {
+        val parent = File(item.path).parentFile?.absolutePath ?: return
+        clearSelection()
+        openLocalDirectory(parent)
+    }
+
+    fun shareItems(items: List<FileItem>) {
+        val filesOnly = items.filterNot { it.isDirectory }
+        if (filesOnly.isEmpty()) {
+            emitMessage("Selecciona al menos un archivo para compartir")
+            return
+        }
+        runCatching {
+            val uris = ArrayList<Uri>()
+            for (item in filesOnly) {
+                val uri = if (!item.contentUri.isNullOrBlank()) {
+                    Uri.parse(item.contentUri)
+                } else {
+                    FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(item.path))
+                }
+                uris.add(uri)
+            }
+            val intent = if (uris.size == 1) {
+                val first = filesOnly.first()
+                Intent(Intent.ACTION_SEND).apply {
+                    type = first.mimeType.ifBlank { FileUtils.guessMimeType(first.name, false) }
+                    putExtra(Intent.EXTRA_STREAM, uris.first())
+                }
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                }
+            }.apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(Intent.createChooser(intent, "Compartir").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            clearSelection()
+        }.onFailure {
+            emitMessage("No se pudo compartir: ${it.message}")
+        }
+    }
+
+    fun shareSelectedItems() = shareItems(selectedFileItems())
+
+    /** Exact CX Explorer `menu_compress_and_share`: zips selected files into cache & opens Share sheet! */
+    fun compressAndShareSelected() {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            val zipTarget = withContext(Dispatchers.IO) {
+                val tempDir = File(app.cacheDir, "shared_zips").apply { mkdirs() }
+                val name = items.singleOrNull()?.name?.substringBeforeLast('.') ?: "LibreCX_archivos"
+                File(tempDir, "${name}_${System.currentTimeMillis() % 10000}.zip")
+            }
+            localRepo.compressToZip(items.map { File(it.path) }, zipTarget).fold(
+                onSuccess = { zipFile ->
+                    val zipItem = withContext(Dispatchers.IO) {
+                        FileUtils.toFileItem(zipFile, includeChildCount = false)
+                    }
+                    shareItems(listOf(zipItem))
+                },
+                onFailure = { emitMessage("Error al comprimir para compartir: ${it.message}") }
+            )
+        }
+    }
+
+    // ---- Clipboard, Conflict Resolution & Progress ----
+
+    fun copySelectedToClipboard(operation: ClipboardOperation) {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        val remoteLoc = (_uiState.value.destination as? ScreenDestination.RemoteBrowser)?.location
+        _uiState.update {
+            it.copy(
+                clipboard = ClipboardState(
+                    items = items,
+                    operation = operation,
+                    remoteSourceLocation = remoteLoc
+                ),
+                selectedPaths = emptySet()
+            )
+        }
+        val verb = if (operation == ClipboardOperation.COPY) "copiado(s)" else "listo(s) para mover"
+        emitMessage("${items.size} elemento(s) $verb. Navega al destino y pulsa Pegar.")
+    }
+
+    fun clearClipboard() = _uiState.update { it.copy(clipboard = null) }
+
+    fun resolveConflict(action: ConflictAction, applyToAll: Boolean) {
+        _uiState.update { it.copy(conflictPrompt = null) }
+        pendingConflictDeferred?.complete(action to applyToAll)
+        pendingConflictDeferred = null
+    }
+
+    fun cancelActiveOperation() {
+        activeTransferJob?.cancel()
+        pendingConflictDeferred?.complete(ConflictAction.CANCEL to false)
+        pendingConflictDeferred = null
+        _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+        emitMessage("Operación cancelada")
+    }
+
+    fun pasteClipboardHere() {
+        val clip = _uiState.value.clipboard ?: return
+        val dest = _uiState.value.destination
+        val remoteSource = clip.remoteSourceLocation
+
+        // Case 1: Destination is RemoteBrowser (Local -> Remote OR Remote -> Remote)
+        if (dest is ScreenDestination.RemoteBrowser) {
+            activeTransferJob = viewModelScope.launch {
+                var transferred = 0
+                val total = clip.items.size
+                val isMove = clip.operation == ClipboardOperation.MOVE
+                val title = if (isMove) "Moviendo a ${dest.location.name}" else "Subiendo a ${dest.location.name}"
+                try {
+                    clip.items.forEachIndexed { idx, item ->
+                        ensureActive()
+                        _uiState.update {
+                            it.copy(operationProgress = FileOperationProgress(title, item.name, idx, total))
+                        }
+                        if (remoteSource != null) {
+                            // Remote -> Remote transfer via temporary cache directory
+                            val tmpDir = withContext(Dispatchers.IO) {
+                                File(app.cacheDir, "remote_xfer_${UUID.randomUUID()}").apply { mkdirs() }
+                            }
+                            try {
+                                remoteRepo.downloadRemoteItemRecursive(remoteSource, item, tmpDir) { name ->
+                                    _uiState.update {
+                                        it.copy(operationProgress = FileOperationProgress(title, name, idx, total))
+                                    }
+                                }.getOrThrow()
+                                val localTemp = withContext(Dispatchers.IO) {
+                                    tmpDir.listFiles()?.firstOrNull()
+                                }
+                                if (localTemp != null) {
+                                    remoteRepo.uploadLocalItemRecursive(dest.location, dest.currentPath, localTemp) { name ->
+                                        _uiState.update {
+                                            it.copy(operationProgress = FileOperationProgress(title, name, idx, total))
+                                        }
+                                    }.onSuccess {
+                                        transferred++
+                                        if (isMove) {
+                                            remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory)
+                                        }
+                                    }
+                                }
+                            } finally {
+                                withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
+                            }
+                        } else {
+                            // Local -> Remote (files AND folders recursively!)
+                            val localFile = File(item.path)
+                            val exists = withContext(Dispatchers.IO) { localFile.exists() }
+                            if (exists) {
+                                remoteRepo.uploadLocalItemRecursive(dest.location, dest.currentPath, localFile) { name ->
+                                    _uiState.update {
+                                        it.copy(operationProgress = FileOperationProgress(title, name, idx, total))
+                                    }
+                                }.onSuccess {
+                                    transferred++
+                                    if (isMove) {
+                                        localRepo.deletePermanently(listOf(localFile))
+                                        invalidateDirCache()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _uiState.update { it.copy(operationProgress = null, clipboard = null) }
+                    emitMessage(
+                        if (isMove) "$transferred elemento(s) movidos a ${dest.location.name}"
+                        else "$transferred elemento(s) subidos a ${dest.location.name}"
+                    )
+                    loadRemoteDirectory(dest.location, dest.currentPath)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    _uiState.update { it.copy(operationProgress = null) }
+                    loadRemoteDirectory(dest.location, dest.currentPath)
+                    throw e
+                } catch (e: Throwable) {
+                    _uiState.update { it.copy(operationProgress = null) }
+                    emitMessage("Error al transferir: ${e.message}")
+                    loadRemoteDirectory(dest.location, dest.currentPath)
+                }
+            }
+            return
+        }
+
+        if (dest !is ScreenDestination.LocalBrowser) {
+            emitMessage("Abre una carpeta local o remota para pegar los archivos")
+            return
+        }
+
+        // Case 2: Remote -> Local (files AND folders recursively!)
+        if (remoteSource != null) {
+            activeTransferJob = viewModelScope.launch {
+                var downloaded = 0
+                val total = clip.items.size
+                val isMove = clip.operation == ClipboardOperation.MOVE
+                val title = if (isMove) "Moviendo desde ${remoteSource.name}" else "Descargando desde ${remoteSource.name}"
+                val targetDir = File(dest.path)
+                try {
+                    clip.items.forEachIndexed { idx, item ->
+                        ensureActive()
+                        _uiState.update {
+                            it.copy(operationProgress = FileOperationProgress(title, item.name, idx, total))
+                        }
+                        remoteRepo.downloadRemoteItemRecursive(remoteSource, item, targetDir) { name ->
+                            _uiState.update {
+                                it.copy(operationProgress = FileOperationProgress(title, name, idx, total))
+                            }
+                        }.onSuccess {
+                            downloaded++
+                            if (isMove) {
+                                remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory)
+                            }
+                        }.onFailure { err ->
+                            emitMessage("Error con ${item.name}: ${err.message}")
+                        }
+                    }
+                    MediaScannerHelper.scanFile(app, targetDir)
+                    _uiState.update { it.copy(operationProgress = null, clipboard = null) }
+                    emitMessage(
+                        if (isMove) "$downloaded elemento(s) movidos a ${targetDir.name}"
+                        else "$downloaded elemento(s) descargados en ${targetDir.name}"
+                    )
+                    invalidateDirCache()
+                    loadLocalDirectory(dest.path)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    _uiState.update { it.copy(operationProgress = null) }
+                    invalidateDirCache()
+                    loadLocalDirectory(dest.path)
+                    throw e
+                }
+            }
+            return
+        }
+
+        // Case 3: Local -> Local
+        activeTransferJob = viewModelScope.launch {
+            val sources = clip.items.map { File(it.path) }
+            val targetDir = File(dest.path)
+            val conflictHandler: suspend (ConflictPrompt) -> Pair<ConflictAction, Boolean> = { prompt ->
+                val deferred = CompletableDeferred<Pair<ConflictAction, Boolean>>()
+                pendingConflictDeferred = deferred
+                _uiState.update { it.copy(conflictPrompt = prompt) }
+                deferred.await()
+            }
+            val progressHandler: (FileOperationProgress) -> Unit = { p ->
+                _uiState.update { it.copy(operationProgress = p) }
+            }
+            val result = when (clip.operation) {
+                ClipboardOperation.COPY -> localRepo.copyItems(sources, targetDir, conflictHandler, progressHandler)
+                ClipboardOperation.MOVE -> localRepo.moveItems(sources, targetDir, conflictHandler, progressHandler)
+            }
+            _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+            result.fold(
+                onSuccess = { count ->
+                    emitMessage(if (clip.operation == ClipboardOperation.COPY) "$count elemento(s) copiados" else "$count elemento(s) movidos")
+                    _uiState.update { it.copy(clipboard = null) }
+                    invalidateDirCache()
+                    loadLocalDirectory(dest.path)
+                },
+                onFailure = { emitMessage("Error al pegar: ${it.message}") }
+            )
+        }
+    }
+
+    fun createNewFolder(name: String) {
+        val dest = _uiState.value.destination
+        viewModelScope.launch {
+            when (dest) {
+                is ScreenDestination.LocalBrowser -> localRepo.createFolder(dest.path, name).fold(
+                    onSuccess = {
+                        emitMessage("Carpeta creada: ${it.name}")
+                        invalidateDirCache(dest.path)
+                        loadLocalDirectory(dest.path)
+                    },
+                    onFailure = { emitMessage(it.message ?: "No se pudo crear la carpeta") }
+                )
+                is ScreenDestination.RemoteBrowser -> remoteRepo.createRemoteFolder(dest.location, dest.currentPath, name).fold(
+                    onSuccess = { emitMessage("Carpeta remota creada: $name"); loadRemoteDirectory(dest.location, dest.currentPath) },
+                    onFailure = { emitMessage(it.message ?: "Error remoto") }
+                )
+                else -> Unit
+            }
+        }
+    }
+
+    fun createNewFile(name: String) {
+        val dest = _uiState.value.destination as? ScreenDestination.LocalBrowser ?: return
+        viewModelScope.launch {
+            localRepo.createFile(dest.path, name).fold(
+                onSuccess = {
+                    emitMessage("Archivo creado: ${it.name}")
+                    invalidateDirCache(dest.path)
+                    loadLocalDirectory(dest.path)
+                },
+                onFailure = { emitMessage(it.message ?: "No se pudo crear el archivo") }
+            )
+        }
+    }
+
+    fun renameSingleSelected(newName: String) {
+        val target = selectedFileItems().firstOrNull() ?: return
+        val dest = _uiState.value.destination
+        viewModelScope.launch {
+            if (dest is ScreenDestination.RemoteBrowser) {
+                remoteRepo.renameRemoteItem(dest.location, target.path, newName).fold(
+                    onSuccess = {
+                        emitMessage("Renombrado a ${newName.trim()}")
+                        clearSelection()
+                        loadRemoteDirectory(dest.location, dest.currentPath)
+                    },
+                    onFailure = { emitMessage(it.message ?: "Error al renombrar en servidor") }
+                )
+            } else {
+                localRepo.rename(target.path, newName).fold(
+                    onSuccess = {
+                        emitMessage("Renombrado a ${it.name}")
+                        invalidateDirCache()
+                        clearSelection()
+                        reloadDestination(dest)
+                    },
+                    onFailure = { emitMessage(it.message ?: "Error al renombrar") }
+                )
+            }
+        }
+    }
+
+    fun batchRenameSelected(spec: BatchRenameSpec) {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        val dest = _uiState.value.destination
+        viewModelScope.launch {
+            localRepo.batchRename(items, spec).fold(
+                onSuccess = { count ->
+                    emitMessage("$count elemento(s) renombrados")
+                    invalidateDirCache()
+                    clearSelection()
+                    reloadDestination(dest)
+                },
+                onFailure = { emitMessage("Error en renombrado en lote: ${it.message}") }
+            )
+        }
+    }
+
+    fun toggleHideSelected() {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        val dest = _uiState.value.destination
+        viewModelScope.launch {
+            localRepo.toggleHideFiles(items.map { File(it.path) }).fold(
+                onSuccess = { count ->
+                    emitMessage("$count elemento(s) actualizados")
+                    invalidateDirCache()
+                    clearSelection()
+                    reloadDestination(dest)
+                },
+                onFailure = { emitMessage("Error al ocultar/mostrar: ${it.message}") }
+            )
+        }
+    }
+
+    fun deleteSelected(permanent: Boolean = !settings.value.useRecycleBin) {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        val dest = _uiState.value.destination
+
+        if (dest is ScreenDestination.RemoteBrowser) {
+            viewModelScope.launch {
+                var deleted = 0
+                for (item in items) {
+                    remoteRepo.deleteRemoteItem(dest.location, item.path, item.isDirectory).onSuccess { deleted++ }
+                }
+                emitMessage("$deleted elemento(s) eliminados en el servidor")
+                clearSelection()
+                loadRemoteDirectory(dest.location, dest.currentPath)
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            val files = items.map { File(it.path) }
+            val result = if (permanent) localRepo.deletePermanently(files) else trashRepo.moveToTrash(files)
+            result.fold(
+                onSuccess = { count ->
+                    if (!permanent) MediaScannerHelper.scanFiles(app, files)
+                    emitMessage("$count elemento(s) ${if (permanent) "eliminados permanentemente" else "enviados a la papelera"}")
+                    invalidateDirCache()
+                    clearSelection()
+                    reloadDestination(dest)
+                    refreshDashboard()
+                },
+                onFailure = { emitMessage("Error al eliminar: ${it.message}") }
+            )
+        }
+    }
+
+    fun compressSelected(archiveName: String, password: String? = null) {
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        val dest = _uiState.value.destination
+        val parentDir = when (dest) {
+            is ScreenDestination.LocalBrowser -> File(dest.path)
+            else -> File(items.first().path).parentFile ?: localRepo.downloadsDirectory()
+        }
+        val cleanName = archiveName.trim().ifBlank { "archivo" }.let {
+            if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
+        }
+        viewModelScope.launch {
+            localRepo.compressToZip(items.map { File(it.path) }, File(parentDir, cleanName), password?.ifBlank { null }).fold(
+                onSuccess = { zip ->
+                    emitMessage("Comprimido: ${zip.name}")
+                    invalidateDirCache()
+                    clearSelection()
+                    reloadDestination(dest)
+                },
+                onFailure = { emitMessage("Error al comprimir: ${it.message}") }
+            )
+        }
+    }
+
+    fun extractArchiveFile(archiveFile: File, createSubfolder: Boolean = true, password: String? = null) {
+        val currentDest = _uiState.value.destination
+        viewModelScope.launch {
+            val destDir = withContext(Dispatchers.IO) {
+                val parent = archiveFile.parentFile ?: localRepo.downloadsDirectory()
+                val baseName = archiveFile.name
+                    .removeSuffix(".tar.gz").removeSuffix(".tar.bz2").removeSuffix(".tar.xz")
+                    .substringBeforeLast('.')
+                if (createSubfolder) FileUtils.uniqueTargetFile(parent, baseName) else parent
+            }
+            localRepo.extractArchive(archiveFile, destDir, password?.ifBlank { null }).fold(
+                onSuccess = { out ->
+                    emitMessage("Extraído en ${out.name}")
+                    invalidateDirCache()
+                    closeArchivePreview()
+                    clearSelection()
+                    reloadDestination(currentDest)
+                },
+                onFailure = { emitMessage("Error al extraer: ${it.message}") }
+            )
+        }
+    }
+
+    fun openArchivePreview(archiveFile: File) {
+        viewModelScope.launch {
+            val sizeBytes = withContext(Dispatchers.IO) { runCatching { archiveFile.length() }.getOrDefault(0L) }
+            localRepo.listArchiveEntries(archiveFile).fold(
+                onSuccess = { entries ->
+                    _uiState.update { it.copy(archivePreview = ArchivePreviewState(archiveFile, entries, sizeBytes)) }
+                },
+                onFailure = { emitMessage("No se pudo abrir el archivo comprimido: ${it.message}") }
+            )
+        }
+    }
+
+    fun closeArchivePreview() = _uiState.update { it.copy(archivePreview = null) }
+
+    fun openTextEditor(
+        file: File,
+        charsetName: String = "UTF-8",
+        remoteTarget: Pair<NetworkLocation, String>? = null
+    ) {
+        viewModelScope.launch {
+            val cs = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
+            localRepo.readTextFile(file, cs).fold(
+                onSuccess = { content ->
+                    _uiState.update { it.copy(textEditor = TextEditorState(file, content, charsetName, remoteTarget = remoteTarget)) }
+                },
+                onFailure = { emitMessage("No se pudo abrir el archivo: ${it.message}") }
+            )
+        }
+    }
+
+    fun reloadTextEditorCharset(charsetName: String) {
+        val current = _uiState.value.textEditor ?: return
+        openTextEditor(current.file, charsetName, current.remoteTarget)
+    }
+
+    fun saveTextEditorContent(newContent: String) {
+        val current = _uiState.value.textEditor ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(textEditor = current.copy(content = newContent, isSaving = true)) }
+            val cs = runCatching { Charset.forName(current.charsetName) }.getOrDefault(Charsets.UTF_8)
+            localRepo.writeTextFile(current.file, newContent, cs).fold(
+                onSuccess = {
+                    val remote = current.remoteTarget
+                    if (remote != null) {
+                        val (location, remoteParentDir) = remote
+                        remoteRepo.uploadRemoteFile(location, remoteParentDir, current.file).fold(
+                            onSuccess = {
+                                emitMessage("Guardado en ${location.name}: ${current.file.name}")
+                                _uiState.update { it.copy(textEditor = null) }
+                                reloadDestination(_uiState.value.destination)
+                            },
+                            onFailure = { err ->
+                                emitMessage("Error al subir cambios al servidor: ${err.message}")
+                                _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
+                            }
+                        )
+                    } else {
+                        emitMessage("Guardado: ${current.file.name}")
+                        _uiState.update { it.copy(textEditor = null) }
+                        reloadDestination(_uiState.value.destination)
+                    }
+                },
+                onFailure = {
+                    emitMessage("Error al guardar: ${it.message}")
+                    _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
+                }
+            )
+        }
+    }
+
+    fun closeTextEditor() = _uiState.update { it.copy(textEditor = null) }
+
+    fun showProperties(item: FileItem) {
+        propertiesJob?.cancel()
+        val initialMime = item.mimeType.ifBlank { FileUtils.guessMimeType(item.name, item.isDirectory) }
+        val initialItem = if (item.mimeType.isBlank()) item.copy(mimeType = initialMime) else item
+        _uiState.update {
+            it.copy(
+                properties = PropertiesState(
+                    item = initialItem,
+                    computedSize = initialItem.size,
+                    childFileCount = initialItem.childCount,
+                    md5 = null,
+                    sha1 = null,
+                    sha256 = null,
+                    exif = null,
+                    isComputingHash = !initialItem.isDirectory && !initialItem.isRemote,
+                    isCalculatingSize = initialItem.isDirectory && !initialItem.isRemote
+                )
+            )
+        }
+        if (item.isRemote) return
+
+        propertiesJob = viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val file = File(item.path)
+                if (!file.exists()) {
+                    _uiState.update { st ->
+                        st.copy(properties = st.properties?.copy(isCalculatingSize = false, isComputingHash = false))
+                    }
+                    return@withContext
+                }
+                val enrichedItem = initialItem.copy(
+                    isDirectory = file.isDirectory,
+                    size = if (file.isDirectory) 0L else file.length(),
+                    lastModified = if (initialItem.lastModified > 0L) initialItem.lastModified else file.lastModified(),
+                    canRead = file.canRead(),
+                    canWrite = file.canWrite()
+                )
+                _uiState.update { st ->
+                    val cur = st.properties ?: return@update st
+                    if (cur.item.path == item.path) st.copy(properties = cur.copy(item = enrichedItem)) else st
+                }
+
+                if (file.isDirectory) {
+                    val (size, count) = FileUtils.calculateDirectorySizeCancellable(file) { liveBytes, liveCount ->
+                        _uiState.update { st ->
+                            val cur = st.properties ?: return@update st
+                            if (cur.item.path == item.path) {
+                                st.copy(properties = cur.copy(computedSize = liveBytes, childFileCount = liveCount))
+                            } else st
+                        }
+                    }
+                    _uiState.update { st ->
+                        val cur = st.properties ?: return@update st
+                        if (cur.item.path == item.path) {
+                            st.copy(
+                                properties = cur.copy(
+                                    computedSize = size,
+                                    childFileCount = count,
+                                    isCalculatingSize = false
+                                )
+                            )
+                        } else st
+                    }
+                } else {
+                    val exif = if (enrichedItem.category == FileCategory.IMAGE) {
+                        FileUtils.readExifMetadata(file)
+                    } else null
+                    val computeHashes = file.length() <= 150L * 1024L * 1024L
+                    ensureActive()
+                    val md5 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "MD5") }.getOrNull() else null
+                    ensureActive()
+                    val sha1 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "SHA-1") }.getOrNull() else null
+                    ensureActive()
+                    val sha256 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "SHA-256") }.getOrNull() else null
+                    _uiState.update { st ->
+                        val cur = st.properties ?: return@update st
+                        if (cur.item.path == item.path) {
+                            st.copy(
+                                properties = cur.copy(
+                                    computedSize = enrichedItem.size,
+                                    md5 = md5,
+                                    sha1 = sha1,
+                                    sha256 = sha256,
+                                    exif = exif,
+                                    isComputingHash = false
+                                )
+                            )
+                        } else st
+                    }
+                }
+            }
+        }
+    }
+
+    fun showCurrentFolderProperties() {
+        val dest = _uiState.value.destination as? ScreenDestination.LocalBrowser ?: return
+        val name = File(dest.path).name.ifBlank { "Almacenamiento" }
+        showProperties(
+            FileItem(
+                path = dest.path,
+                name = name,
+                isDirectory = true,
+                size = 0L,
+                lastModified = 0L,
+                mimeType = "inode/directory",
+                category = FileCategory.FOLDER
+            )
+        )
+    }
+
+    fun closeProperties() {
+        propertiesJob?.cancel()
+        propertiesJob = null
+        _uiState.update { it.copy(properties = null) }
+    }
+
+    fun toggleBookmarkFolder(path: String) {
+        val file = File(path)
+        viewModelScope.launch {
+            settingsRepo.toggleBookmark(BookmarkItem(name = file.name.ifBlank { path }, path = path))
+            emitMessage("Favoritos actualizados")
+        }
+    }
+
+    fun toggleBookmarkCurrentFolder() {
+        val dest = _uiState.value.destination as? ScreenDestination.LocalBrowser ?: return
+        toggleBookmarkFolder(dest.path)
+    }
+
+    // ---- Network & FTP Server ----
+
+    fun startOrStopFtpServer(
+        mode: NetworkServerMode = NetworkServerMode.FTP,
+        port: Int = settings.value.ftpPort,
+        anonymous: Boolean = settings.value.ftpAnonymous,
+        username: String = settings.value.ftpUsername,
+        password: String = settings.value.ftpPassword,
+        readOnly: Boolean = settings.value.ftpReadOnly
+    ) {
+        if (ftpServerState.value.isRunning) {
+            FtpServerService.stop(app)
+            emitMessage("Servidor detenido")
+        } else {
+            val safePort = port.coerceIn(1025, 65535)
+            val safeUser = username.ifBlank { "librecx" }
+            if (mode == NetworkServerMode.FTP) {
+                viewModelScope.launch {
+                    settingsRepo.updateFtpConfig(safePort, anonymous, safeUser, password, readOnly)
+                }
+            }
+            FtpServerService.start(
+                context = app,
+                port = safePort,
+                anonymous = anonymous,
+                username = safeUser,
+                password = password,
+                readOnly = readOnly,
+                rootPath = localRepo.primaryStorageRoot().absolutePath,
+                mode = mode
+            )
+            emitMessage("Iniciando servidor ${mode.label} en puerto $safePort...")
+        }
+    }
+
+    fun updateFtpSettings(port: Int, anonymous: Boolean, username: String, password: String, readOnly: Boolean) {
+        viewModelScope.launch {
+            settingsRepo.updateFtpConfig(port, anonymous, username, password, readOnly)
+            emitMessage("Configuración FTP guardada")
+        }
+    }
+
+    fun saveNetworkLocation(location: NetworkLocation) {
+        viewModelScope.launch {
+            val finalLoc = location.copy(
+                id = location.id.ifBlank { UUID.randomUUID().toString() },
+                name = location.name.ifBlank { location.host.ifBlank { location.protocol.label } }
+            )
+            remoteRepo.invalidateSmbPool(finalLoc.id)
+            settingsRepo.saveNetworkLocation(finalLoc)
+            emitMessage("Ubicación guardada: ${finalLoc.name}")
+        }
+    }
+
+    fun deleteNetworkLocation(id: String) {
+        viewModelScope.launch {
+            remoteRepo.invalidateSmbPool(id)
+            settingsRepo.deleteNetworkLocation(id)
+            emitMessage("Ubicación eliminada")
+        }
+    }
+
+    fun scanLan() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isScanningLan = true, discoveredHosts = emptyList()) }
+            val hosts = remoteRepo.scanLocalNetwork()
+            _uiState.update { it.copy(isScanningLan = false, discoveredHosts = hosts) }
+            if (hosts.isEmpty()) emitMessage("No se encontraron dispositivos con servicios compartidos en la red local")
+        }
+    }
+
+    private fun openRemoteFileOnTheFly(
+        location: NetworkLocation,
+        item: FileItem,
+        forceTextEditor: Boolean = false,
+        overrideExternalMime: String? = null
+    ) {
+        activeTransferJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(operationProgress = FileOperationProgress("Abriendo archivo remoto", item.name, 0, 1))
+            }
+            val cacheFile = withContext(Dispatchers.IO) {
+                val dir = File(app.cacheDir, "remote_open").apply { mkdirs() }
+                // Clean old cached entries if folder grows > 15 files
+                val existing = dir.listFiles().orEmpty()
+                if (existing.size > 15) {
+                    existing.sortedBy { it.lastModified() }.take(existing.size - 10).forEach { runCatching { it.delete() } }
+                }
+                File(dir, item.name)
+            }
+            val res = remoteRepo.downloadRemoteFile(location, item.path, cacheFile)
+            _uiState.update { it.copy(operationProgress = null) }
+            res.fold(
+                onSuccess = { localFile ->
+                    val s = settings.value
+                    val remoteParent = item.path.trimEnd('/').substringBeforeLast('/', "").ifEmpty { "/" }
+                    val localItem = withContext(Dispatchers.IO) {
+                        FileUtils.toFileItem(localFile, includeChildCount = false)
+                    }
+                    when {
+                        forceTextEditor -> openTextEditor(localFile, remoteTarget = location to remoteParent)
+                        overrideExternalMime != null -> openWithExternalApp(localItem, overrideExternalMime)
+                        SplitApkInstaller.isInstallablePackage(localFile.name) -> installPackageFile(localFile)
+                        FileUtils.isArchiveFile(localFile.name) -> openArchivePreview(localFile)
+                        FileUtils.isEditableTextFile(localFile.name) && s.useInternalTextEditor && localFile.length() <= 1_000_000L -> {
+                            openTextEditor(localFile, remoteTarget = location to remoteParent)
+                        }
+                        else -> openWithExternalApp(localItem)
+                    }
+                },
+                onFailure = { emitMessage("No se pudo abrir ${item.name}: ${it.message}") }
+            )
+        }
+    }
+
+    fun openItemWithExternalApp(item: FileItem, overrideMimeType: String? = null) {
+        val remoteDest = _uiState.value.destination as? ScreenDestination.RemoteBrowser
+        if (item.isRemote && remoteDest != null) {
+            openRemoteFileOnTheFly(remoteDest.location, item, overrideExternalMime = overrideMimeType ?: item.mimeType.ifBlank { "*/*" })
+        } else {
+            openWithExternalApp(item, overrideMimeType)
+        }
+    }
+
+    fun editItemAsText(item: FileItem) {
+        val remoteDest = _uiState.value.destination as? ScreenDestination.RemoteBrowser
+        if (item.isRemote && remoteDest != null) {
+            openRemoteFileOnTheFly(remoteDest.location, item, forceTextEditor = true)
+        } else {
+            openTextEditor(File(item.path))
+        }
+    }
+
+    fun downloadSelectedRemoteToDownloads() {
+        val remoteDest = _uiState.value.destination as? ScreenDestination.RemoteBrowser ?: return
+        val items = selectedFileItems()
+        if (items.isEmpty()) return
+        clearSelection()
+        activeTransferJob = viewModelScope.launch {
+            val downloadsDir = withContext(Dispatchers.IO) { localRepo.downloadsDirectory().apply { mkdirs() } }
+            var okCount = 0
+            val total = items.size
+            try {
+                items.forEachIndexed { idx, item ->
+                    ensureActive()
+                    _uiState.update {
+                        it.copy(operationProgress = FileOperationProgress("Descargando a Descargas", item.name, idx, total))
+                    }
+                    remoteRepo.downloadRemoteItemRecursive(remoteDest.location, item, downloadsDir) { name ->
+                        _uiState.update {
+                            it.copy(operationProgress = FileOperationProgress("Descargando a Descargas", name, idx, total))
+                        }
+                    }.onSuccess { okCount++ }
+                        .onFailure { err -> emitMessage("Error descargando ${item.name}: ${err.message}") }
+                }
+                MediaScannerHelper.scanFile(app, downloadsDir)
+                _uiState.update { it.copy(operationProgress = null) }
+                emitMessage("$okCount elemento(s) guardados en Descargas")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _uiState.update { it.copy(operationProgress = null) }
+                throw e
+            }
+        }
+    }
+
+    // ---- Settings ----
+
+    fun updateThemeMode(mode: ThemeMode) = viewModelScope.launch { settingsRepo.updateThemeMode(mode) }
+    fun updateDynamicColor(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateDynamicColor(enabled) }
+    fun updateViewMode(mode: ViewMode, applyToFolderOnly: Boolean = false) = viewModelScope.launch {
+        val localDest = _uiState.value.destination as? ScreenDestination.LocalBrowser
+        if (applyToFolderOnly && localDest != null) {
+            val cur = effectiveSettingsForPath(localDest.path)
+            settingsRepo.saveFolderViewPref(localDest.path, FolderViewPref(mode, cur.sortField, cur.sortOrder))
+        } else {
+            settingsRepo.updateViewMode(mode)
+        }
+    }
+    fun updateGridColumns(columns: Int) = viewModelScope.launch { settingsRepo.updateGridColumns(columns) }
+    fun updateHideGridFilename(hide: Boolean) = viewModelScope.launch { settingsRepo.updateHideGridFilename(hide) }
+    fun updateShowThumbnails(show: Boolean) = viewModelScope.launch { settingsRepo.updateShowThumbnails(show) }
+    fun updateUseRecycleBin(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateUseRecycleBin(enabled) }
+    fun updateShowRecycleConfirm(show: Boolean) = viewModelScope.launch { settingsRepo.updateShowRecycleConfirm(show) }
+    fun updateInternalImageViewer(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateInternalImageViewer(enabled) }
+    fun updateInternalVideoPlayer(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateInternalVideoPlayer(enabled) }
+    fun updateInternalMusicPlayer(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateInternalMusicPlayer(enabled) }
+    fun updateInternalTextEditor(enabled: Boolean) = viewModelScope.launch { settingsRepo.updateInternalTextEditor(enabled) }
+    fun updateTextEditorPrefs(wordWrap: Boolean, lineNumbers: Boolean, fontSize: Int) =
+        viewModelScope.launch { settingsRepo.updateTextEditorPrefs(wordWrap, lineNumbers, fontSize) }
+    fun updateFoldersFirst(enabled: Boolean) = viewModelScope.launch {
+        settingsRepo.updateFoldersFirst(enabled)
+        invalidateDirCache()
+        reloadDestination(_uiState.value.destination)
+    }
+    fun updateShowHidden(show: Boolean) = viewModelScope.launch {
+        settingsRepo.updateShowHidden(show)
+        invalidateDirCache()
+        reloadDestination(_uiState.value.destination)
+    }
+    fun updateSort(field: SortField, order: SortOrder, applyToFolderOnly: Boolean = false) = viewModelScope.launch {
+        val localDest = _uiState.value.destination as? ScreenDestination.LocalBrowser
+        if (applyToFolderOnly && localDest != null) {
+            val cur = effectiveSettingsForPath(localDest.path)
+            settingsRepo.saveFolderViewPref(localDest.path, FolderViewPref(cur.viewMode, field, order))
+            invalidateDirCache(localDest.path)
+        } else {
+            settingsRepo.updateSort(field, order)
+            invalidateDirCache()
+        }
+        reloadDestination(_uiState.value.destination)
+    }
+    fun resetCurrentFolderViewOverride() = viewModelScope.launch {
+        val localDest = _uiState.value.destination as? ScreenDestination.LocalBrowser ?: return@launch
+        settingsRepo.clearFolderViewPref(localDest.path)
+        invalidateDirCache(localDest.path)
+        reloadDestination(localDest)
+    }
+
+    // ---- External System Intents ----
+
+    fun launchApp(packageName: String) {
+        runCatching {
+            val intent = app.packageManager.getLaunchIntentForPackage(packageName)
+            if (intent != null) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                app.startActivity(intent)
+            } else emitMessage("Esta aplicación no tiene actividad principal")
+        }.onFailure { emitMessage("No se pudo abrir la aplicación") }
+    }
+
+    fun openAppSystemInfo(packageName: String) {
+        runCatching {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+        }.onFailure { emitMessage("No se pudo abrir la información de la app") }
+    }
+
+    fun requestUninstallApp(packageName: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            app.startActivity(intent)
+        }.onFailure { emitMessage("No se pudo iniciar la desinstalación") }
+    }
+
+    fun selectedFileItems(): List<FileItem> {
+        val paths = _uiState.value.selectedPaths
+        return _uiState.value.browserItems.filter { it.path in paths }
+    }
+
+    override fun onCleared() {
+        remoteRepo.invalidateSmbPool()
+        super.onCleared()
+    }
+
+    companion object {
+        const val ACTION_OPEN_SECTION = "org.librecx.explorer.action.OPEN_SECTION"
+        const val EXTRA_SECTION = "section"
+    }
+}

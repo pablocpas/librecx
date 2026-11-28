@@ -1,0 +1,46 @@
+# Reference / third-party proprietary materials
+referencia_cx_explorer/
+
+# Gradle & Kotlin caches / builds
+.gradle/
+.kotlin/
+/build/
+/app/build/
+**/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE & OS files
+*.iml
+/.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.hprof
+*.log
+
+# Local configuration & secrets
+local.properties
+.env
+.env.*
+secrets.properties
+keystore.properties
+signing.properties
+google-services.json
+
+# Android packages & signing keys
+*.apk
+*.apks
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+

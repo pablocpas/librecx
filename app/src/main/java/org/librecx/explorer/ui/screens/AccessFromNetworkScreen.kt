@@ -1,0 +1,364 @@
+package org.librecx.explorer.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import org.librecx.explorer.data.model.AppSettings
+import org.librecx.explorer.data.model.FtpServerState
+import org.librecx.explorer.data.model.NetworkServerMode
+import kotlin.random.Random
+
+/**
+ * Dedicated CX Explorer "Access from network" screen modernized in Material 3:
+ * Supports both Wi-Fi FTP Server (Windows Explorer / FileZilla) AND Web HTTP Server (any browser + streaming + upload).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AccessFromNetworkScreen(
+    settings: AppSettings,
+    ftpState: FtpServerState,
+    onBack: () -> Unit,
+    onToggleServer: (mode: NetworkServerMode, port: Int, anonymous: Boolean, user: String, pass: String, readOnly: Boolean) -> Unit,
+    onSaveConfig: (port: Int, anonymous: Boolean, user: String, pass: String, readOnly: Boolean) -> Unit,
+    onCopiedUrl: (String) -> Unit
+) {
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
+    var serverMode by remember(ftpState.mode) { mutableStateOf(ftpState.mode) }
+    var portText by remember(settings.ftpPort, ftpState.isRunning) {
+        mutableStateOf(
+            if (ftpState.isRunning) ftpState.port.toString()
+            else if (serverMode == NetworkServerMode.HTTP) "8080" else settings.ftpPort.toString()
+        )
+    }
+    var anonymous by remember(settings.ftpAnonymous) { mutableStateOf(settings.ftpAnonymous) }
+    var username by remember(settings.ftpUsername) { mutableStateOf(settings.ftpUsername) }
+    var password by remember(settings.ftpPassword) { mutableStateOf(settings.ftpPassword) }
+    var readOnly by remember(settings.ftpReadOnly) { mutableStateOf(settings.ftpReadOnly) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Acceso desde red (PC)") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .imePadding(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (ftpState.isRunning) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainerLow
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(72.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (ftpState.isRunning) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WifiTethering,
+                                contentDescription = null,
+                                tint = if (ftpState.isRunning) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.size(38.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = if (ftpState.isRunning) "Servicio ${ftpState.mode.label} activo" else "Servicio detenido",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = if (ftpState.isRunning) {
+                                if (ftpState.mode == NetworkServerMode.HTTP) {
+                                    "Abre esta dirección en cualquier navegador (Chrome, Safari, Firefox) para explorar, ver vídeos o subir archivos (${ftpState.activeConnections} conexión(es))."
+                                } else {
+                                    "Introduce esta dirección en el Explorador de Windows, Finder, Nautilus o FileZilla (${ftpState.activeConnections} cliente(s))."
+                                }
+                            } else {
+                                "Conecta tu PC y tu teléfono a la misma red Wi-Fi para transferir archivos por FTP o directamente desde el navegador."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        if (ftpState.isRunning) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = ftpState.url,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = if (settings.ftpAnonymous) {
+                                                "Anónimo · ${if (settings.ftpReadOnly) "Solo lectura" else "Lectura y escritura"}"
+                                            } else {
+                                                "Usuario: ${settings.ftpUsername} · Clave: ${settings.ftpPassword}"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(onClick = {
+                                        clipboard.setText(AnnotatedString(ftpState.url))
+                                        onCopiedUrl("Dirección FTP copiada")
+                                    }) {
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copiar URL")
+                                    }
+                                }
+                            }
+                        }
+
+                        ftpState.errorMessage?.let { err ->
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Button(
+                            onClick = {
+                                val fallbackPort = if (serverMode == NetworkServerMode.HTTP) 8080 else 2121
+                                onToggleServer(
+                                    serverMode,
+                                    portText.toIntOrNull() ?: fallbackPort,
+                                    anonymous,
+                                    username,
+                                    password,
+                                    readOnly
+                                )
+                            },
+                            colors = if (ftpState.isRunning) {
+                                ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            } else {
+                                ButtonDefaults.buttonColors()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (ftpState.isRunning) "Detener servicio" else "Iniciar servicio")
+                        }
+                    }
+                }
+            }
+
+            // Configuration options (disabled while server is active, matching CX UX clarity)
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Protocolo y opciones",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            NetworkServerMode.entries.forEachIndexed { idx, mode ->
+                                SegmentedButton(
+                                    selected = serverMode == mode,
+                                    enabled = !ftpState.isRunning,
+                                    onClick = {
+                                        serverMode = mode
+                                        if (mode == NetworkServerMode.HTTP && portText == settings.ftpPort.toString()) {
+                                            portText = "8080"
+                                        } else if (mode == NetworkServerMode.FTP && portText == "8080") {
+                                            portText = settings.ftpPort.toString()
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(idx, NetworkServerMode.entries.size)
+                                ) { Text(mode.label) }
+                            }
+                        }
+                        OutlinedTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter(Char::isDigit) },
+                            label = { Text("Puerto (1025 - 65535)") },
+                            enabled = !ftpState.isRunning,
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Acceso anónimo", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Permite conectar sin usuario ni contraseña",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = anonymous,
+                                enabled = !ftpState.isRunning,
+                                onCheckedChange = { anonymous = it }
+                            )
+                        }
+                        if (!anonymous) {
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("Usuario") },
+                                enabled = !ftpState.isRunning,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(
+                                    value = password,
+                                    onValueChange = { password = it },
+                                    label = { Text("Contraseña") },
+                                    enabled = !ftpState.isRunning,
+                                    singleLine = true,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                IconButton(
+                                    enabled = !ftpState.isRunning,
+                                    onClick = { password = Random.nextInt(100000, 999999).toString() }
+                                ) {
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = "Contraseña aleatoria")
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Modo solo lectura", style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    "Impide modificar o eliminar archivos desde el PC",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = readOnly,
+                                enabled = !ftpState.isRunning,
+                                onCheckedChange = { readOnly = it }
+                            )
+                        }
+                        if (!ftpState.isRunning) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onSaveConfig(
+                                        portText.toIntOrNull() ?: 2121,
+                                        anonymous,
+                                        username,
+                                        password,
+                                        readOnly
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Guardar configuración")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clean folder icon inspired by CX Explorer's simplicity in Material 3 geometry -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,36c-3.3,0 -6,2.7 -6,6v26c0,3.3 2.7,6 6,6h48c3.3,0 6,-2.7 6,-6V46c0,-3.3 -2.7,-6 -6,-6H54l-5.2,-4H30z" />
+    <path
+        android:fillColor="#FFFFE0C8"
+        android:pathData="M30,48h48c1.66,0 3,1.34 3,3v17c0,1.66 -1.34,3 -3,3H30c-1.66,0 -3,-1.34 -3,-3V51c0,-1.66 1.34,-3 3,-3z" />
+</vector>
