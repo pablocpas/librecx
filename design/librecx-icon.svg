@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     viewBox="0 0 512 512"
+     width="512"
+     height="512"
+     role="img"
+     aria-label="LibreCX app icon">
+  <title>LibreCX</title>
+  <desc>Original Material 3 icon for LibreCX Android file explorer: a unified rounded folder silhouette built from three layered geometric planes in terracotta, amber-orange, and Material 3 teal on a warm tonal surface.</desc>
+
+  <defs>
+    <!-- Material 3 light tonal container (warm peach-ivory) -->
+    <linearGradient id="bg-tonal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2E8"/>
+      <stop offset="100%" stop-color="#FADCC7"/>
+    </linearGradient>
+
+    <!-- Upper tab plane: deep terracotta -->
+    <linearGradient id="plane-terracotta" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#C4500B"/>
+      <stop offset="100%" stop-color="#963904"/>
+    </linearGradient>
+
+    <!-- Right accent plane: Material 3 secondary teal -->
+    <linearGradient id="plane-teal" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#19ABB8"/>
+      <stop offset="100%" stop-color="#006874"/>
+    </linearGradient>
+
+    <!-- Primary front plane: vibrant amber-orange -->
+    <linearGradient id="plane-orange" x1="5%" y1="0%" x2="95%" y2="100%">
+      <stop offset="0%" stop-color="#FF973E"/>
+      <stop offset="55%" stop-color="#EA6E1E"/>
+      <stop offset="100%" stop-color="#CC520B"/>
+    </linearGradient>
+
+    <!-- Unified rounded Material 3 folder silhouette -->
+    <clipPath id="folder-silhouette">
+      <path d="M 118 124
+               H 206
+               C 223 124 234 132 245 147
+               L 254 160
+               C 261 169 270 172 282 172
+               H 394
+               C 415 172 432 189 432 210
+               V 350
+               C 432 371 415 388 394 388
+               H 118
+               C 97 388 80 371 80 350
+               V 162
+               C 80 141 97 124 118 124 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- 1. Square Material 3 warm tonal squircle container -->
+  <g id="background">
+    <rect x="0" y="0" width="512" height="512" rx="116" fill="url(#bg-tonal)"/>
+  </g>
+
+  <!-- 2. Minimal grounding shadow beneath folder -->
+  <g id="folder-shadow">
+    <rect x="108" y="372" width="296" height="26" rx="13" fill="#9E4008" fill-opacity="0.15"/>
+  </g>
+
+  <!-- 3. Single unified folder silhouette with 3 layered geometric color planes -->
+  <g id="folder-mark" clip-path="url(#folder-silhouette)">
+    <!-- Plane 1: Terracotta top tab -->
+    <rect x="80" y="124" width="352" height="264" fill="url(#plane-terracotta)"/>
+
+    <!-- Plane 2: Material 3 teal right-side facet (flush inside silhouette) -->
+    <path d="M 272 172 H 432 V 388 H 242 Z" fill="url(#plane-teal)"/>
+
+    <!-- Subtle depth shadow cast by the overlapping orange plane onto the teal wing -->
+    <path d="M 80 184
+             H 294
+             C 318 184 333 197 344 218
+             L 430 388
+             H 80 Z"
+          fill="#003E45"
+          fill-opacity="0.18"/>
+
+    <!-- Plane 3: Vibrant amber-orange front pocket with clean diagonal sweep -->
+    <path d="M 80 184
+             H 282
+             C 305 184 320 196 330 217
+             L 416 388
+             H 80 Z"
+          fill="url(#plane-orange)"/>
+
+    <!-- Subtle diagonal satin light plane across upper-left of the orange pocket -->
+    <path d="M 80 184 H 264 L 154 388 H 80 Z" fill="#FFFFFF" fill-opacity="0.08"/>
+  </g>
+</svg>

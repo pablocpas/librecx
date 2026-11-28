@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Monochrome silhouette for Android Material You themed icons, notifications, and QS tile -->
+    <group
+        android:translateX="16.112"
+        android:translateY="16.112"
+        android:scaleX="0.148"
+        android:scaleY="0.148">
+        <!-- Main folder body + top-left tab -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 118,124 H 206 C 223,124 234,132 245,147 L 254,160 C 261,169 270,172 282,172 H 284 C 304,174 318,186 328,206 L 414,378 C 408,384 401,388 394,388 H 118 C 97,388 80,371 80,350 V 162 C 80,141 97,124 118,124 Z" />
+        <!-- Distinct diagonal right wing separated by clean negative space -->
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M 320,172 H 394 C 415,172 432,189 432,210 V 350 C 432,359 429,367 424,374 L 340,206 C 334,193 328,181 320,172 Z" />
+    </group>
+</vector>
