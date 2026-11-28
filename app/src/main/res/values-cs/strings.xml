@@ -319,6 +319,7 @@
     <plurals name="analyzer_scanned_files">
         <item quantity="one">Analyzován %d soubor</item>
         <item quantity="few">Analyzovány %d soubory</item>
+        <item quantity="many">Analyzováno %d souboru</item>
         <item quantity="other">Analyzováno %d souborů</item>
     </plurals>
     <string name="analyzer_checking_duplicates">Hledají se duplicity…</string>
