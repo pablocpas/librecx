@@ -47,11 +47,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.FtpServerState
 import org.librecx.explorer.data.model.NetworkServerMode
@@ -73,6 +75,7 @@ fun AccessFromNetworkScreen(
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val addressCopiedMsg = stringResource(R.string.pc_address_copied)
 
     var serverMode by remember(ftpState.mode) { mutableStateOf(ftpState.mode) }
     var portText by remember(settings.ftpPort, ftpState.isRunning) {
@@ -89,10 +92,10 @@ fun AccessFromNetworkScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Acceso desde red (PC)") },
+                title = { Text(stringResource(R.string.pc_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 }
             )
@@ -144,7 +147,11 @@ fun AccessFromNetworkScreen(
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
-                            text = if (ftpState.isRunning) "Servicio ${ftpState.mode.label} activo" else "Servicio detenido",
+                            text = if (ftpState.isRunning) {
+                                stringResource(R.string.pc_service_active, stringResource(ftpState.mode.labelRes))
+                            } else {
+                                stringResource(R.string.pc_service_stopped)
+                            },
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -152,12 +159,12 @@ fun AccessFromNetworkScreen(
                         Text(
                             text = if (ftpState.isRunning) {
                                 if (ftpState.mode == NetworkServerMode.HTTP) {
-                                    "Abre esta dirección en cualquier navegador (Chrome, Safari, Firefox) para explorar, ver vídeos o subir archivos (${ftpState.activeConnections} conexión(es))."
+                                    stringResource(R.string.pc_http_running_desc, ftpState.activeConnections)
                                 } else {
-                                    "Introduce esta dirección en el Explorador de Windows, Finder, Nautilus o FileZilla (${ftpState.activeConnections} cliente(s))."
+                                    stringResource(R.string.pc_ftp_running_desc, ftpState.activeConnections)
                                 }
                             } else {
-                                "Conecta tu PC y tu teléfono a la misma red Wi-Fi para transferir archivos por FTP o directamente desde el navegador."
+                                stringResource(R.string.pc_idle_desc)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
@@ -185,9 +192,13 @@ fun AccessFromNetworkScreen(
                                         )
                                         Text(
                                             text = if (settings.ftpAnonymous) {
-                                                "Anónimo · ${if (settings.ftpReadOnly) "Solo lectura" else "Lectura y escritura"}"
+                                                if (settings.ftpReadOnly) {
+                                                    stringResource(R.string.pc_anonymous_readonly)
+                                                } else {
+                                                    stringResource(R.string.pc_anonymous_readwrite)
+                                                }
                                             } else {
-                                                "Usuario: ${settings.ftpUsername} · Clave: ${settings.ftpPassword}"
+                                                stringResource(R.string.pc_credentials_line, settings.ftpUsername, settings.ftpPassword)
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -195,9 +206,9 @@ fun AccessFromNetworkScreen(
                                     }
                                     IconButton(onClick = {
                                         clipboard.setText(AnnotatedString(ftpState.url))
-                                        onCopiedUrl("Dirección FTP copiada")
+                                        onCopiedUrl(addressCopiedMsg)
                                     }) {
-                                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copiar URL")
+                                        Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.pc_copy_url))
                                     }
                                 }
                             }
@@ -228,7 +239,7 @@ fun AccessFromNetworkScreen(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(if (ftpState.isRunning) "Detener servicio" else "Iniciar servicio")
+                            Text(stringResource(if (ftpState.isRunning) R.string.pc_stop_service else R.string.pc_start_service))
                         }
                     }
                 }
@@ -247,7 +258,7 @@ fun AccessFromNetworkScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Protocolo y opciones",
+                            text = stringResource(R.string.pc_protocol_options),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold
@@ -266,13 +277,13 @@ fun AccessFromNetworkScreen(
                                         }
                                     },
                                     shape = SegmentedButtonDefaults.itemShape(idx, NetworkServerMode.entries.size)
-                                ) { Text(mode.label) }
+                                ) { Text(stringResource(mode.labelRes)) }
                             }
                         }
                         OutlinedTextField(
                             value = portText,
                             onValueChange = { portText = it.filter(Char::isDigit) },
-                            label = { Text("Puerto (1025 - 65535)") },
+                            label = { Text(stringResource(R.string.pc_port_label)) },
                             enabled = !ftpState.isRunning,
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -282,9 +293,9 @@ fun AccessFromNetworkScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Acceso anónimo", style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(R.string.pc_anonymous_access), style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "Permite conectar sin usuario ni contraseña",
+                                    stringResource(R.string.pc_anonymous_access_sub),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -299,7 +310,7 @@ fun AccessFromNetworkScreen(
                             OutlinedTextField(
                                 value = username,
                                 onValueChange = { username = it },
-                                label = { Text("Usuario") },
+                                label = { Text(stringResource(R.string.net_username)) },
                                 enabled = !ftpState.isRunning,
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
@@ -308,7 +319,7 @@ fun AccessFromNetworkScreen(
                                 OutlinedTextField(
                                     value = password,
                                     onValueChange = { password = it },
-                                    label = { Text("Contraseña") },
+                                    label = { Text(stringResource(R.string.net_password)) },
                                     enabled = !ftpState.isRunning,
                                     singleLine = true,
                                     modifier = Modifier.weight(1f)
@@ -318,7 +329,7 @@ fun AccessFromNetworkScreen(
                                     enabled = !ftpState.isRunning,
                                     onClick = { password = Random.nextInt(100000, 999999).toString() }
                                 ) {
-                                    Icon(Icons.Rounded.Shuffle, contentDescription = "Contraseña aleatoria")
+                                    Icon(Icons.Rounded.Shuffle, contentDescription = stringResource(R.string.pc_random_password))
                                 }
                             }
                         }
@@ -327,9 +338,9 @@ fun AccessFromNetworkScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Modo solo lectura", style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(R.string.pc_readonly_mode), style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "Impide modificar o eliminar archivos desde el PC",
+                                    stringResource(R.string.pc_readonly_mode_sub),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -353,7 +364,7 @@ fun AccessFromNetworkScreen(
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Guardar configuración")
+                                Text(stringResource(R.string.pc_save_config))
                             }
                         }
                     }

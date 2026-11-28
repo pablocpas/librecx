@@ -81,7 +81,7 @@ import org.robolectric.annotation.Config
  * dark/light themes, tab synchronization, remote actions, and full-screen dialogs.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [37], qualifiers = "w411dp-h915dp-xxhdpi")
+@Config(sdk = [37], qualifiers = "es-w411dp-h915dp-xxhdpi")
 class UiGlitchHunterTest {
 
     @get:Rule
@@ -202,7 +202,7 @@ class UiGlitchHunterTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Remoto").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("SMB (Red local / NAS)").performClick()
+        composeRule.onNodeWithText("Red local (SMB)").performClick()
         composeRule.waitForIdle()
 
         // Switch across all protocols to ensure zero layout/state crash
@@ -864,5 +864,60 @@ class UiGlitchHunterTest {
         assertEquals(0, composeRule.onAllNodesWithText("Guardar").fetchSemanticsNodes().size)
         composeRule.onNodeWithText("Abrir con").performClick()
         assertTrue("Clicking 'Abrir con' must trigger external handoff", openedExternal)
+    }
+
+    // =========================================================================
+    // 9. DEFAULT ENGLISH LOCALE VERIFICATION
+    // =========================================================================
+
+    @Test
+    @Config(sdk = [37], qualifiers = "en-w411dp-h915dp-xxhdpi")
+    fun defaultEnglishLocaleRendersHomeScreenInEnglish() {
+        composeRule.setContent {
+            LibreCxTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                HomeScreen(
+                    selectedTab = MainTab.LOCAL,
+                    hasAllFilesAccess = true,
+                    volumes = sampleVolumes(),
+                    breakdown = StorageBreakdown(totalBytes = 128_000_000_000L, usedBytes = 64_000_000_000L, freeBytes = 64_000_000_000L),
+                    librarySummaries = LibraryCategory.entries.map { LibraryCategorySummary(it, 10, 5_000_000L) },
+                    trashCount = 0,
+                    trashTotalBytes = 0L,
+                    ftpState = FtpServerState(),
+                    bookmarks = emptyList(),
+                    networkLocations = emptyList(),
+                    discoveredHosts = emptyList(),
+                    isScanningLan = false,
+                    clipboard = null,
+                    onSelectTab = {},
+                    onRefresh = {},
+                    onGlobalSearch = {},
+                    onOpenSettings = {},
+                    onRequestAllFilesAccess = {},
+                    onOpenVolume = {},
+                    onOpenPrimaryStorage = {},
+                    onOpenDownloads = {},
+                    onOpenApps = {},
+                    onOpenRecycleBin = {},
+                    onOpenAnalyzer = {},
+                    onOpenAccessFromNetwork = {},
+                    onOpenPath = {},
+                    onSelectLibraryCategory = {},
+                    onOpenNetworkLocation = {},
+                    onSaveNetworkLocation = {},
+                    onDeleteNetworkLocation = {},
+                    onAddSafCloudProvider = {},
+                    onScanLan = {},
+                    onCancelClipboard = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Local").assertIsDisplayed()
+        composeRule.onNodeWithText("Library").assertIsDisplayed()
+        composeRule.onNodeWithText("Network").assertIsDisplayed()
+        composeRule.onNodeWithText("Analyze").assertIsDisplayed()
+        composeRule.onNodeWithText("Apps").assertIsDisplayed()
+        composeRule.onNodeWithText("Recycle Bin").assertIsDisplayed()
     }
 }

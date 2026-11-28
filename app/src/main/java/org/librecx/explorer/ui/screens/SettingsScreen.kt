@@ -29,9 +29,11 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.librecx.explorer.BuildConfig
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.ThemeMode
 import org.librecx.explorer.data.model.ViewMode
@@ -60,10 +62,10 @@ fun SettingsScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Ajustes") },
+                title = { Text(stringResource(R.string.action_settings)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 }
             )
@@ -75,19 +77,19 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                SettingsSectionCard(title = "Apariencia (Material 3)") {
-                    Text("Tema", style = MaterialTheme.typography.labelLarge)
+                SettingsSectionCard(title = stringResource(R.string.settings_appearance)) {
+                    Text(stringResource(R.string.settings_theme), style = MaterialTheme.typography.labelLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ThemeMode.entries.forEach { mode ->
-                            FilterChip(selected = settings.themeMode == mode, onClick = { onThemeModeChange(mode) }, label = { Text(mode.label) })
+                            FilterChip(selected = settings.themeMode == mode, onClick = { onThemeModeChange(mode) }, label = { Text(stringResource(mode.labelRes)) })
                         }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         Spacer(modifier = Modifier.height(8.dp))
                         SettingsSwitchRow(
-                            title = "Color dinámico (Material You)",
-                            subtitle = "Adapta los colores al fondo de pantalla del sistema",
+                            title = stringResource(R.string.settings_dynamic_color),
+                            subtitle = stringResource(R.string.settings_dynamic_color_sub),
                             checked = settings.dynamicColor,
                             onCheckedChange = onDynamicColorChange
                         )
@@ -96,56 +98,56 @@ fun SettingsScreen(
             }
 
             item {
-                SettingsSectionCard(title = "Aplicaciones integradas") {
-                    SettingsSwitchRow("Visor de imágenes", "Zoom, rotación, presentación y EXIF", settings.useInternalImageViewer, onInternalImageViewerChange)
-                    SettingsSwitchRow("Reproductor de vídeo (Media3)", "Velocidad, doble toque ±10s y ajuste de pantalla", settings.useInternalVideoPlayer, onInternalVideoPlayerChange)
-                    SettingsSwitchRow("Reproductor de música (Media3)", "Lista de pistas, repetir, aleatorio y velocidad", settings.useInternalMusicPlayer, onInternalMusicPlayerChange)
-                    SettingsSwitchRow("Editor de texto y código", "Búsqueda, codificación y ajuste de línea", settings.useInternalTextEditor, onInternalTextEditorChange)
+                SettingsSectionCard(title = stringResource(R.string.settings_builtin_apps)) {
+                    SettingsSwitchRow(stringResource(R.string.settings_image_viewer), stringResource(R.string.settings_image_viewer_sub), settings.useInternalImageViewer, onInternalImageViewerChange)
+                    SettingsSwitchRow(stringResource(R.string.settings_video_player), stringResource(R.string.settings_video_player_sub), settings.useInternalVideoPlayer, onInternalVideoPlayerChange)
+                    SettingsSwitchRow(stringResource(R.string.settings_music_player), stringResource(R.string.settings_music_player_sub), settings.useInternalMusicPlayer, onInternalMusicPlayerChange)
+                    SettingsSwitchRow(stringResource(R.string.settings_text_editor), stringResource(R.string.settings_text_editor_sub), settings.useInternalTextEditor, onInternalTextEditorChange)
                 }
             }
 
             item {
-                SettingsSectionCard(title = "Papelera de reciclaje") {
-                    SettingsSwitchRow("Usar papelera por defecto", "Guarda los archivos borrados antes de eliminarlos definitivamente", settings.useRecycleBin, onUseRecycleBinChange)
-                    SettingsSwitchRow("Mostrar confirmación al mover", "Pide confirmación antes de enviar archivos a la papelera", settings.showRecycleConfirmation, onShowRecycleConfirmChange)
+                SettingsSectionCard(title = stringResource(R.string.settings_recycle_bin)) {
+                    SettingsSwitchRow(stringResource(R.string.settings_use_recycle), stringResource(R.string.settings_use_recycle_sub), settings.useRecycleBin, onUseRecycleBinChange)
+                    SettingsSwitchRow(stringResource(R.string.settings_recycle_confirm), stringResource(R.string.settings_recycle_confirm_sub), settings.showRecycleConfirmation, onShowRecycleConfirmChange)
                 }
             }
 
             item {
-                SettingsSectionCard(title = "Explorador de archivos") {
-                    Text("Vista predeterminada", style = MaterialTheme.typography.labelLarge)
+                SettingsSectionCard(title = stringResource(R.string.settings_file_browser)) {
+                    Text(stringResource(R.string.settings_default_view), style = MaterialTheme.typography.labelLarge)
                     Spacer(modifier = Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ViewMode.entries.forEach { mode ->
-                            FilterChip(selected = settings.viewMode == mode, onClick = { onViewModeChange(mode) }, label = { Text(mode.label) })
+                            FilterChip(selected = settings.viewMode == mode, onClick = { onViewModeChange(mode) }, label = { Text(stringResource(mode.labelRes)) })
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    SettingsSwitchRow("Mostrar archivos ocultos", "Muestra archivos y carpetas que empiezan por punto (.)", settings.showHiddenFiles, onShowHiddenChange)
-                    SettingsSwitchRow("Mostrar miniaturas", "Miniaturas de imágenes y fotogramas de vídeo", settings.showThumbnails, onShowThumbnailsChange)
-                    SettingsSwitchRow("Ocultar nombres en cuadrícula", "Vista limpia de galería en modo cuadrícula", settings.hideGridFilename, onHideGridFilenameChange)
-                    SettingsSwitchRow("Carpetas primero", "Coloca siempre los directorios al principio", settings.foldersFirst, onFoldersFirstChange)
+                    SettingsSwitchRow(stringResource(R.string.view_show_hidden), stringResource(R.string.settings_show_hidden_sub), settings.showHiddenFiles, onShowHiddenChange)
+                    SettingsSwitchRow(stringResource(R.string.view_show_thumbnails), stringResource(R.string.settings_show_thumbnails_sub), settings.showThumbnails, onShowThumbnailsChange)
+                    SettingsSwitchRow(stringResource(R.string.view_hide_grid_names), stringResource(R.string.settings_hide_grid_names_sub), settings.hideGridFilename, onHideGridFilenameChange)
+                    SettingsSwitchRow(stringResource(R.string.view_folders_first), stringResource(R.string.settings_folders_first_sub), settings.foldersFirst, onFoldersFirstChange)
                 }
             }
 
             item {
-                SettingsSectionCard(title = "Permisos de almacenamiento") {
+                SettingsSectionCard(title = stringResource(R.string.settings_storage_permissions)) {
                     Text(
-                        text = if (hasAllFilesAccess) "Acceso completo a todos los archivos: Concedido"
-                        else "Acceso completo: No concedido (modo MediaStore + SAF activo)",
+                        text = if (hasAllFilesAccess) stringResource(R.string.settings_all_files_granted)
+                        else stringResource(R.string.settings_all_files_denied),
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = onRequestAllFilesAccess) { Text("Gestionar permiso en el sistema") }
+                    OutlinedButton(onClick = onRequestAllFilesAccess) { Text(stringResource(R.string.settings_manage_permission)) }
                 }
             }
 
             item {
-                SettingsSectionCard(title = "Acerca de LibreCX") {
-                    Text("LibreCX v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                SettingsSectionCard(title = stringResource(R.string.settings_about)) {
+                    Text("${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Alternativa de código abierto (Apache 2.0) con paridad técnica completa respecto a CX File Explorer, construida con Kotlin, Jetpack Compose, Material 3, Media3 ExoPlayer, SMBJ, JSch, OkHttp y Apache Commons Compress. Sin anuncios ni rastreadores.",
+                        text = stringResource(R.string.settings_about_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

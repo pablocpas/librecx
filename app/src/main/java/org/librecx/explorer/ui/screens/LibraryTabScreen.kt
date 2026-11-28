@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import org.librecx.explorer.data.model.LibraryCategory
 import org.librecx.explorer.data.model.LibraryCategorySummary
@@ -41,7 +42,7 @@ fun LibraryTabScreen(
                 if (count > 999) "999+" else count.toString()
             }
             CxDashboardTile(
-                title = category.title,
+                title = stringResource(category.titleRes),
                 subtitle = subtitle,
                 badge = badge,
                 iconContent = { CxIcons.LibraryCategoryIcon(category) },

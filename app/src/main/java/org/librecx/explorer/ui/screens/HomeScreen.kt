@@ -50,10 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.BookmarkItem
 import org.librecx.explorer.data.model.ClipboardState
 import org.librecx.explorer.data.model.DiscoveredHost
@@ -138,27 +140,27 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = "LibreCX",
+                        text = stringResource(R.string.app_name),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 actions = {
                     IconButton(onClick = onGlobalSearch) {
-                        Icon(Icons.Rounded.Search, contentDescription = "Buscar archivos")
+                        Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.home_search_files))
                     }
                     Box {
                         IconButton(onClick = { showOverflow = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "Más opciones")
+                            Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.action_more_options))
                         }
                         DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
                             DropdownMenuItem(
-                                text = { Text("Actualizar") },
+                                text = { Text(stringResource(R.string.action_refresh)) },
                                 leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                 onClick = { showOverflow = false; onRefresh() }
                             )
                             DropdownMenuItem(
-                                text = { Text("Ajustes") },
+                                text = { Text(stringResource(R.string.action_settings)) },
                                 leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                                 onClick = { showOverflow = false; onOpenSettings() }
                             )
@@ -202,8 +204,8 @@ fun HomeScreen(
                 if (!hasAllFilesAccess) {
                     CompactStatusStrip(
                         icon = Icons.Rounded.Security,
-                        text = "Concede acceso a todos los archivos para gestionar carpetas locales",
-                        actionLabel = "Permitir",
+                        text = stringResource(R.string.home_grant_all_files),
+                        actionLabel = stringResource(R.string.action_allow),
                         containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                         contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
                         onClick = onRequestAllFilesAccess
@@ -211,8 +213,8 @@ fun HomeScreen(
                 } else if (ftpState.isRunning) {
                     CompactStatusStrip(
                         icon = Icons.Rounded.WifiTethering,
-                        text = "Servidor FTP activo: ${ftpState.url}",
-                        actionLabel = "Abrir",
+                        text = stringResource(R.string.home_ftp_active_banner, ftpState.url),
+                        actionLabel = stringResource(R.string.action_open),
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         onClick = onOpenAccessFromNetwork
@@ -230,7 +232,7 @@ fun HomeScreen(
                         },
                         text = {
                             Text(
-                                text = tab.title,
+                                text = stringResource(tab.titleRes),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (tabsPagerState.targetPage == idx) FontWeight.SemiBold else FontWeight.Medium
                             )
@@ -327,7 +329,7 @@ private fun StorageOverviewHero(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "usado",
+                            text = stringResource(R.string.home_used_label),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -337,7 +339,7 @@ private fun StorageOverviewHero(
                 Text(
                     text = primary?.let {
                         "${FileUtils.formatSize(it.usedBytes)} / ${FileUtils.formatSize(it.totalBytes)}"
-                    } ?: "Memoria interna",
+                    } ?: stringResource(R.string.home_internal_storage),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -353,14 +355,14 @@ private fun StorageOverviewHero(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Almacenamiento",
+                    text = stringResource(R.string.label_storage),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
-                StorageStatLine("Imágenes", FileUtils.formatSize(breakdown.imagesBytes), CatImagesColor)
-                StorageStatLine("Audio", FileUtils.formatSize(breakdown.audioBytes), CatAudioColor)
-                StorageStatLine("Vídeos", FileUtils.formatSize(breakdown.videosBytes), CatVideosColor)
+                StorageStatLine(stringResource(R.string.cat_images), FileUtils.formatSize(breakdown.imagesBytes), CatImagesColor)
+                StorageStatLine(stringResource(R.string.cat_audio), FileUtils.formatSize(breakdown.audioBytes), CatAudioColor)
+                StorageStatLine(stringResource(R.string.cat_videos), FileUtils.formatSize(breakdown.videosBytes), CatVideosColor)
                 Spacer(modifier = Modifier.height(4.dp))
                 FilledTonalButton(
                     onClick = onAnalyze,
@@ -369,7 +371,7 @@ private fun StorageOverviewHero(
                 ) {
                     Icon(Icons.Rounded.Analytics, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Analizar", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.home_analyze), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

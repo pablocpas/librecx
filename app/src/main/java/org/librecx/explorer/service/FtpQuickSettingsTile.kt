@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.librecx.explorer.LibreCxApp
+import org.librecx.explorer.R
 
 /**
  * Android Quick Settings Tile: one tap from the notification shade to toggle LibreCX's
@@ -29,7 +30,7 @@ class FtpQuickSettingsTile : TileService() {
         val state = FtpServerService.state.value
         if (state.isRunning) {
             FtpServerService.stop(applicationContext)
-            updateTileUi(forceActive = false, forceSubtitle = "Detenido")
+            updateTileUi(forceActive = false, forceSubtitle = getString(R.string.action_stopped))
             return
         }
 
@@ -66,12 +67,12 @@ class FtpQuickSettingsTile : TileService() {
         val ftp = FtpServerService.state.value
         val active = forceActive ?: ftp.isRunning
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        tile.label = "FTP LibreCX"
+        tile.label = getString(R.string.shortcut_ftp)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             tile.subtitle = forceSubtitle ?: if (active) {
-                ftp.url.removePrefix("ftp://").ifBlank { "Activo" }
+                ftp.url.removePrefix("ftp://").ifBlank { getString(R.string.action_active) }
             } else {
-                "Apagado"
+                getString(R.string.action_off)
             }
         }
         tile.updateTile()

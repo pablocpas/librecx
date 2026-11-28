@@ -106,6 +106,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -132,6 +134,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.FileItem
 import org.librecx.explorer.data.model.NetworkLocation
@@ -225,38 +228,38 @@ fun ImageViewerDialog(
                     },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cerrar", tint = Color.White)
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White)
                         }
                     },
                     actions = {
                         IconButton(onClick = { rotation = (rotation + 90f) % 360f }) {
-                            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = "Rotar", tint = Color.White)
+                            Icon(Icons.AutoMirrored.Rounded.RotateRight, contentDescription = stringResource(R.string.viewer_rotate), tint = Color.White)
                         }
                         if (state.items.size > 1) {
                             IconButton(onClick = { slideshowActive = !slideshowActive }) {
                                 Icon(
                                     Icons.Rounded.Slideshow,
-                                    contentDescription = "Presentación",
+                                    contentDescription = stringResource(R.string.viewer_slideshow),
                                     tint = if (slideshowActive) MaterialTheme.colorScheme.primary else Color.White
                                 )
                             }
                         }
                         if (resolvedFile != null) {
                             IconButton(onClick = { onSetWallpaper(resolvedFile) }) {
-                                Icon(Icons.Rounded.Wallpaper, contentDescription = "Fondo de pantalla", tint = Color.White)
+                                Icon(Icons.Rounded.Wallpaper, contentDescription = stringResource(R.string.viewer_wallpaper), tint = Color.White)
                             }
                         }
                         IconButton(onClick = { showExifSheet = true }) {
-                            Icon(Icons.Rounded.Info, contentDescription = "EXIF", tint = Color.White)
+                            Icon(Icons.Rounded.Info, contentDescription = stringResource(R.string.viewer_exif), tint = Color.White)
                         }
                         if (resolvedFile != null) {
                             IconButton(onClick = { onShare(item.copy(path = resolvedFile.absolutePath, isRemote = false)) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Compartir", tint = Color.White)
+                                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share), tint = Color.White)
                             }
                         }
                         if (!item.isRemote) {
                             IconButton(onClick = { onOpenExternal(item) }) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir con", tint = Color.White)
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.action_open_with), tint = Color.White)
                             }
                         }
                     },
@@ -277,14 +280,14 @@ fun ImageViewerDialog(
                         TextButton(
                             onClick = { slideshowActive = false; onIndexChange(state.currentIndex - 1) },
                             enabled = state.currentIndex > 0
-                        ) { Text("Anterior", color = Color.White) }
+                        ) { Text(stringResource(R.string.action_previous), color = Color.White) }
                         if (slideshowActive) {
-                            Text("Presentación activa", style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
+                            Text(stringResource(R.string.viewer_slideshow_active), style = MaterialTheme.typography.labelSmall, color = Color.LightGray)
                         }
                         TextButton(
                             onClick = { slideshowActive = false; onIndexChange(state.currentIndex + 1) },
                             enabled = state.currentIndex < state.items.lastIndex
-                        ) { Text("Siguiente", color = Color.White) }
+                        ) { Text(stringResource(R.string.action_next), color = Color.White) }
                     }
                 }
             }
@@ -301,17 +304,17 @@ fun ImageViewerDialog(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("Información de imagen y EXIF", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.viewer_image_info_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 HorizontalDivider()
-                ExifLine("Archivo", item.name)
-                ExifLine("Ruta", item.path)
-                ExifLine("Tamaño", FileUtils.formatSize(item.size))
-                exif?.resolution?.let { ExifLine("Resolución", it) }
-                exif?.dateTaken?.let { ExifLine("Fecha de captura", it) }
+                ExifLine(stringResource(R.string.viewer_file), item.name)
+                ExifLine(stringResource(R.string.viewer_path), item.path)
+                ExifLine(stringResource(R.string.sort_size), FileUtils.formatSize(item.size))
+                exif?.resolution?.let { ExifLine(stringResource(R.string.viewer_resolution), it) }
+                exif?.dateTaken?.let { ExifLine(stringResource(R.string.viewer_date_taken), it) }
                 val camera = listOfNotNull(exif?.cameraMake, exif?.cameraModel).joinToString(" ").trim()
-                if (camera.isNotEmpty()) ExifLine("Cámara", camera)
+                if (camera.isNotEmpty()) ExifLine(stringResource(R.string.viewer_camera), camera)
                 val exposure = listOfNotNull(exif?.aperture, exif?.exposureTime, exif?.iso, exif?.focalLength).joinToString(" · ")
-                if (exposure.isNotEmpty()) ExifLine("Exposición", exposure)
+                if (exposure.isNotEmpty()) ExifLine(stringResource(R.string.viewer_exposure), exposure)
             }
         }
     }
@@ -431,13 +434,19 @@ fun TextEditorDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val linesLabel = if (state.isTruncated) {
+                                stringResource(R.string.editor_lines_plus, lineCount)
+                            } else {
+                                stringResource(R.string.editor_lines, lineCount)
+                            }
+                            val readOnlySuffix = if (isReadOnlyLarge) stringResource(R.string.editor_readonly_suffix) else ""
                             val subtitle = buildString {
                                 append(FileUtils.formatSize(displayedSize))
                                 append(" · ")
                                 append(state.charsetName)
                                 append(" · ")
-                                append(if (state.isTruncated) "$lineCount+ líneas" else "$lineCount líneas")
-                                if (isReadOnlyLarge) append(" · Solo lectura")
+                                append(linesLabel)
+                                append(readOnlySuffix)
                             }
                             Text(
                                 text = subtitle,
@@ -450,18 +459,18 @@ fun TextEditorDialog(
                     },
                     navigationIcon = {
                         IconButton(onClick = attemptClose) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cerrar")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close))
                         }
                     },
                     actions = {
                         IconButton(onClick = { showSearchBar = !showSearchBar }) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Buscar en archivo")
+                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.editor_search_in_file))
                         }
                         IconButton(onClick = onOpenExternal) {
-                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir con otra app")
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.action_open_with_other_app))
                         }
                         IconButton(onClick = { showSettingsSheet = true }) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Ajustes editor")
+                            Icon(Icons.Rounded.Settings, contentDescription = stringResource(R.string.editor_settings))
                         }
                         if (!isReadOnlyLarge) {
                             FilledTonalButton(
@@ -471,7 +480,7 @@ fun TextEditorDialog(
                             ) {
                                 Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Guardar")
+                                Text(stringResource(R.string.action_save))
                             }
                         }
                     }
@@ -493,15 +502,15 @@ fun TextEditorDialog(
                             Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                             Text(
                                 text = if (state.isTruncated) {
-                                    "Archivo grande (${FileUtils.formatSize(displayedSize)}): vista previa parcial en solo lectura para evitar cierres."
+                                    stringResource(R.string.editor_large_truncated_banner, FileUtils.formatSize(displayedSize))
                                 } else {
-                                    "Archivo grande (${FileUtils.formatSize(displayedSize)}): abierto en visor rápido de solo lectura."
+                                    stringResource(R.string.editor_large_readonly_banner, FileUtils.formatSize(displayedSize))
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
                             )
                             TextButton(onClick = onOpenExternal) {
-                                Text("Abrir con")
+                                Text(stringResource(R.string.action_open_with))
                             }
                         }
                     }
@@ -518,7 +527,7 @@ fun TextEditorDialog(
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it; currentMatchIndex = 0 },
-                                placeholder = { Text("Buscar texto...") },
+                                placeholder = { Text(stringResource(R.string.editor_search_placeholder)) },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
@@ -532,13 +541,13 @@ fun TextEditorDialog(
                                 onClick = {
                                     currentMatchIndex = if (currentMatchIndex <= 0) matchTotal - 1 else currentMatchIndex - 1
                                 }
-                            ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Anterior") }
+                            ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = stringResource(R.string.action_previous)) }
                             IconButton(
                                 enabled = matchTotal > 0,
                                 onClick = {
                                     currentMatchIndex = (currentMatchIndex + 1) % matchTotal
                                 }
-                            ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Siguiente") }
+                            ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.action_next)) }
                         }
                     }
                 }
@@ -645,23 +654,23 @@ fun TextEditorDialog(
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text("Ajustes del editor de texto", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(stringResource(R.string.editor_settings_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Ajuste de línea (Word Wrap)", modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.editor_word_wrap), modifier = Modifier.weight(1f))
                     Switch(
                         checked = settings.textEditorWordWrap,
                         onCheckedChange = { onUpdatePrefs(it, settings.textEditorLineNumbers, settings.textEditorFontSize) }
                     )
                 }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Números de línea", modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.editor_line_numbers), modifier = Modifier.weight(1f))
                     Switch(
                         checked = settings.textEditorLineNumbers,
                         onCheckedChange = { onUpdatePrefs(settings.textEditorWordWrap, it, settings.textEditorFontSize) }
                     )
                 }
                 Column {
-                    Text("Tamaño de fuente: ${settings.textEditorFontSize} sp", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.editor_font_size, settings.textEditorFontSize), style = MaterialTheme.typography.labelLarge)
                     Slider(
                         value = settings.textEditorFontSize.toFloat(),
                         onValueChange = { onUpdatePrefs(settings.textEditorWordWrap, settings.textEditorLineNumbers, it.toInt()) },
@@ -670,7 +679,7 @@ fun TextEditorDialog(
                     )
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Codificación de caracteres", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.editor_charset), style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("UTF-8", "ISO-8859-1", "UTF-16").forEach { cs ->
                             FilterChip(
@@ -688,15 +697,15 @@ fun TextEditorDialog(
     if (showUnsavedConfirm) {
         AlertDialog(
             onDismissRequest = { showUnsavedConfirm = false },
-            title = { Text("¿Guardar cambios?") },
-            text = { Text("Has modificado ${state.file.name}. ¿Quieres guardar antes de salir?") },
+            title = { Text(stringResource(R.string.editor_unsaved_title)) },
+            text = { Text(stringResource(R.string.editor_unsaved_msg, state.file.name)) },
             confirmButton = {
-                Button(onClick = { showUnsavedConfirm = false; onSave(content) }) { Text("Guardar") }
+                Button(onClick = { showUnsavedConfirm = false; onSave(content) }) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { showUnsavedConfirm = false; onDismiss() }) { Text("No guardar") }
-                    TextButton(onClick = { showUnsavedConfirm = false }) { Text("Cancelar") }
+                    TextButton(onClick = { showUnsavedConfirm = false; onDismiss() }) { Text(stringResource(R.string.editor_dont_save)) }
+                    TextButton(onClick = { showUnsavedConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
                 }
             }
         )
@@ -823,10 +832,13 @@ private fun VideoPlayerDialogContent(
         exoPlayer.playbackParameters = PlaybackParameters(effective)
     }
 
+    val resources = LocalResources.current
+    val videoErrorFallback = stringResource(R.string.video_playback_error)
+
     DisposableEffect(exoPlayer, currentItem.path) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                playbackError = error.localizedMessage ?: "No se pudo reproducir este vídeo"
+                playbackError = error.localizedMessage ?: videoErrorFallback
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -925,14 +937,14 @@ private fun VideoPlayerDialogContent(
                                             lp.screenBrightness = next
                                             win.attributes = lp
                                         }
-                                        hudMessage = true to "Brillo ${(next * 100f).roundToInt()}%"
+                                        hudMessage = true to resources.getString(R.string.video_brightness, (next * 100f).roundToInt())
                                     } else {
                                         val am = audioManager ?: return@detectVerticalDragGestures
                                         val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                                         val nextFrac = (startVolume + deltaFrac).coerceIn(0f, 1f)
                                         val nextVol = (nextFrac * maxVol).roundToInt().coerceIn(0, maxVol)
                                         am.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
-                                        hudMessage = false to "Volumen ${(nextFrac * 100f).roundToInt()}%"
+                                        hudMessage = false to resources.getString(R.string.video_volume, (nextFrac * 100f).roundToInt())
                                     }
                                 }
                             )
@@ -945,7 +957,7 @@ private fun VideoPlayerDialogContent(
                     },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cerrar", tint = Color.White)
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close), tint = Color.White)
                         }
                     },
                     actions = {
@@ -963,11 +975,11 @@ private fun VideoPlayerDialogContent(
                             }
                         }
                         IconButton(onClick = { expandVideo = !expandVideo }) {
-                            Icon(Icons.Rounded.AspectRatio, contentDescription = "Ajustar pantalla", tint = Color.White)
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = stringResource(R.string.video_fit_screen), tint = Color.White)
                         }
                         if (!currentItem.isRemote) {
                             IconButton(onClick = { onOpenExternal(currentItem) }) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir con", tint = Color.White)
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.action_open_with), tint = Color.White)
                             }
                         }
                     },
@@ -1030,7 +1042,7 @@ private fun VideoPlayerDialogContent(
                             Text(errMsg, color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodyMedium)
                             if (!currentItem.isRemote) {
                                 FilledTonalButton(onClick = { onOpenExternal(currentItem) }) {
-                                    Text("Abrir con otra app")
+                                    Text(stringResource(R.string.action_open_with_other_app))
                                 }
                             }
                         }
@@ -1158,9 +1170,9 @@ private fun BackgroundAudioPlayerDialogContent(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("Reproductor de audio")
+                            Text(stringResource(R.string.audio_player_title))
                             Text(
-                                "Segundo plano activo (notificación)",
+                                stringResource(R.string.audio_background_active),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1168,7 +1180,7 @@ private fun BackgroundAudioPlayerDialogContent(
                     },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Minimizar")
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = stringResource(R.string.audio_minimize))
                         }
                     },
                     actions = {
@@ -1177,17 +1189,17 @@ private fun BackgroundAudioPlayerDialogContent(
                             controller?.clearMediaItems()
                             onDismiss()
                         }) {
-                            Icon(Icons.Rounded.Stop, contentDescription = "Detener")
+                            Icon(Icons.Rounded.Stop, contentDescription = stringResource(R.string.action_stop))
                         }
                         IconButton(onClick = { showPlaylistSheet = true }) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Pistas")
+                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = stringResource(R.string.audio_tracks))
                         }
                         if (!currentItem.isRemote) {
                             IconButton(onClick = { onShare(currentItem) }) {
-                                Icon(Icons.Rounded.Share, contentDescription = "Compartir")
+                                Icon(Icons.Rounded.Share, contentDescription = stringResource(R.string.action_share))
                             }
                             IconButton(onClick = { onOpenExternal(currentItem) }) {
-                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir con")
+                                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = stringResource(R.string.action_open_with))
                             }
                         }
                     }
@@ -1224,7 +1236,7 @@ private fun BackgroundAudioPlayerDialogContent(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Pista ${state.currentIndex + 1} de ${state.items.size} · ${FileUtils.formatSize(currentItem.size)}",
+                        text = stringResource(R.string.audio_track_progress, state.currentIndex + 1, state.items.size, FileUtils.formatSize(currentItem.size)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1254,7 +1266,7 @@ private fun BackgroundAudioPlayerDialogContent(
                         IconButton(onClick = { shuffleEnabled = !shuffleEnabled }) {
                             Icon(
                                 Icons.Rounded.Shuffle,
-                                contentDescription = "Aleatorio",
+                                contentDescription = stringResource(R.string.audio_shuffle),
                                 tint = if (shuffleEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1264,7 +1276,7 @@ private fun BackgroundAudioPlayerDialogContent(
                                 if (ctrl != null && ctrl.hasPreviousMediaItem()) ctrl.seekToPreviousMediaItem()
                                 else ctrl?.seekTo(0)
                             }
-                        ) { Icon(Icons.Rounded.SkipPrevious, contentDescription = "Anterior", modifier = Modifier.size(32.dp)) }
+                        ) { Icon(Icons.Rounded.SkipPrevious, contentDescription = stringResource(R.string.action_previous), modifier = Modifier.size(32.dp)) }
 
                         IconButton(onClick = {
                             val ctrl = controller ?: return@IconButton
@@ -1282,7 +1294,7 @@ private fun BackgroundAudioPlayerDialogContent(
                         ) {
                             Icon(
                                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                contentDescription = if (isPlaying) "Pausar" else "Reproducir",
+                                contentDescription = stringResource(if (isPlaying) R.string.audio_pause else R.string.audio_play),
                                 modifier = Modifier.size(34.dp)
                             )
                         }
@@ -1297,12 +1309,12 @@ private fun BackgroundAudioPlayerDialogContent(
                         IconButton(
                             enabled = state.items.size > 1,
                             onClick = { controller?.seekToNextMediaItem() }
-                        ) { Icon(Icons.Rounded.SkipNext, contentDescription = "Siguiente", modifier = Modifier.size(32.dp)) }
+                        ) { Icon(Icons.Rounded.SkipNext, contentDescription = stringResource(R.string.action_next), modifier = Modifier.size(32.dp)) }
 
                         IconButton(onClick = { repeatOne = !repeatOne }) {
                             Icon(
                                 Icons.Rounded.Repeat,
-                                contentDescription = "Repetir",
+                                contentDescription = stringResource(R.string.audio_repeat),
                                 tint = if (repeatOne) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -1313,7 +1325,7 @@ private fun BackgroundAudioPlayerDialogContent(
                         FilledTonalButton(onClick = { showSpeedMenu = true }) {
                             Icon(Icons.Rounded.Speed, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Velocidad ${playbackSpeed}x")
+                            Text(stringResource(R.string.audio_speed, playbackSpeed.toString()))
                         }
                         DropdownMenu(expanded = showSpeedMenu, onDismissRequest = { showSpeedMenu = false }) {
                             listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { spd ->
@@ -1333,7 +1345,7 @@ private fun BackgroundAudioPlayerDialogContent(
         ModalBottomSheet(onDismissRequest = { showPlaylistSheet = false }) {
             Column(modifier = Modifier.padding(bottom = 24.dp)) {
                 Text(
-                    "Pistas (${state.items.size})",
+                    stringResource(R.string.audio_tracks_count, state.items.size),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)
                 )

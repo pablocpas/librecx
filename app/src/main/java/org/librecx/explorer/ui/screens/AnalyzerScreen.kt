@@ -46,9 +46,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.FileItem
 import org.librecx.explorer.data.model.StorageAnalysisResult
 import org.librecx.explorer.data.repository.FileUtils
@@ -69,22 +71,32 @@ fun AnalyzerScreen(
     onCleanFiles: (List<FileItem>, String) -> Unit
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Resumen", "Grandes (${result.largeFiles.size})", "Duplicados (${result.duplicateGroups.size})", "Limpieza")
+    val tabs = listOf(
+        stringResource(R.string.analyzer_tab_summary),
+        stringResource(R.string.analyzer_tab_large, result.largeFiles.size),
+        stringResource(R.string.analyzer_tab_duplicates, result.duplicateGroups.size),
+        stringResource(R.string.analyzer_tab_cleanup)
+    )
+    val largeFileLabel = stringResource(R.string.analyzer_large_file)
+    val duplicatesLabel = stringResource(R.string.analyzer_duplicates)
+    val duplicateCopyLabel = stringResource(R.string.analyzer_duplicate_copy)
+    val tempFilesLabel = stringResource(R.string.analyzer_temp_files)
+    val emptyFoldersLabel = stringResource(R.string.analyzer_empty_folders)
     val totalReclaimable = remember(result.duplicateGroups) { result.duplicateGroups.sumOf { it.reclaimableBytes } }
     val totalJunkBytes = remember(result.junkFiles) { result.junkFiles.sumOf { it.size } }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Análisis de almacenamiento") },
+                title = { Text(stringResource(R.string.analyzer_title)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
                 actions = {
                     IconButton(onClick = onRescan, enabled = !result.isScanning) {
-                        Icon(Icons.Rounded.Refresh, contentDescription = "Volver a analizar")
+                        Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.analyzer_rescan))
                     }
                 }
             )
@@ -102,7 +114,7 @@ fun AnalyzerScreen(
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator()
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("Analizando carpetas, duplicados y archivos grandes...")
+                        Text(stringResource(R.string.analyzer_scanning))
                     }
                 }
             } else {
@@ -138,12 +150,12 @@ fun AnalyzerScreen(
                                             Spacer(modifier = Modifier.width(14.dp))
                                             Column {
                                                 Text(
-                                                    "${FileUtils.formatSize(result.breakdown.usedBytes)} usados",
+                                                    stringResource(R.string.analyzer_used_size, FileUtils.formatSize(result.breakdown.usedBytes)),
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
                                                 Text(
-                                                    "${FileUtils.formatSize(result.breakdown.freeBytes)} libres · ${result.scannedFilesCount} archivos",
+                                                    stringResource(R.string.analyzer_free_and_files, FileUtils.formatSize(result.breakdown.freeBytes), result.scannedFilesCount),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -156,7 +168,7 @@ fun AnalyzerScreen(
                             }
 
                             item {
-                                Text("Carpetas más grandes", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                                Text(stringResource(R.string.analyzer_largest_folders), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                             }
 
                             val maxFolderSize = (result.largestFolders.maxOfOrNull { it.sizeBytes } ?: 1L).coerceAtLeast(1L)
@@ -177,7 +189,7 @@ fun AnalyzerScreen(
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(folder.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
                                                 Text(
-                                                    "${folder.fileCount} archivos",
+                                                    stringResource(R.string.analyzer_files_count, folder.fileCount),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -203,10 +215,10 @@ fun AnalyzerScreen(
 
                         1 -> {
                             if (result.largeFiles.isEmpty()) {
-                                item { Text("No se detectaron archivos mayores de 10 MB.") }
+                                item { Text(stringResource(R.string.analyzer_no_large_files)) }
                             } else {
                                 items(result.largeFiles, key = { it.path }) { file ->
-                                    AnalyzerFileCard(item = file, onDelete = { onCleanFiles(listOf(file), "Archivo grande") })
+                                    AnalyzerFileCard(item = file, onDelete = { onCleanFiles(listOf(file), largeFileLabel) })
                                 }
                             }
                         }
@@ -222,14 +234,14 @@ fun AnalyzerScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text("${result.duplicateGroups.size} grupos duplicados", style = MaterialTheme.typography.titleSmall)
-                                            Text("Espacio recuperable: ${FileUtils.formatSize(totalReclaimable)}", style = MaterialTheme.typography.bodySmall)
+                                            Text(stringResource(R.string.analyzer_duplicate_groups, result.duplicateGroups.size), style = MaterialTheme.typography.titleSmall)
+                                            Text(stringResource(R.string.analyzer_reclaimable, FileUtils.formatSize(totalReclaimable)), style = MaterialTheme.typography.bodySmall)
                                         }
                                         if (result.duplicateGroups.isNotEmpty()) {
                                             Button(onClick = {
                                                 val extras = result.duplicateGroups.flatMap { it.files.drop(1) }
-                                                onCleanFiles(extras, "Duplicados")
-                                            }) { Text("Limpiar copias") }
+                                                onCleanFiles(extras, duplicatesLabel)
+                                            }) { Text(stringResource(R.string.analyzer_clean_copies)) }
                                         }
                                     }
                                 }
@@ -241,7 +253,7 @@ fun AnalyzerScreen(
                                 ) {
                                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            "${group.files.size} copias · ${FileUtils.formatSize(group.sizeBytes)} c/u",
+                                            stringResource(R.string.analyzer_copies_each, group.files.size, FileUtils.formatSize(group.sizeBytes)),
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.primary
                                         )
@@ -252,8 +264,8 @@ fun AnalyzerScreen(
                                                     Text(file.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                                 if (idx > 0) {
-                                                    IconButton(onClick = { onCleanFiles(listOf(file), "Copia duplicada") }) {
-                                                        Icon(Icons.Rounded.Delete, contentDescription = "Eliminar copia", tint = MaterialTheme.colorScheme.error)
+                                                    IconButton(onClick = { onCleanFiles(listOf(file), duplicateCopyLabel) }) {
+                                                        Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.analyzer_delete_copy), tint = MaterialTheme.colorScheme.error)
                                                     }
                                                 }
                                             }
@@ -266,18 +278,18 @@ fun AnalyzerScreen(
                         3 -> {
                             item {
                                 CleanerSummaryCard(
-                                    title = "Archivos caché / temporales (${result.junkFiles.size})",
-                                    subtitle = "Archivos .tmp, .bak, .log y de 0 bytes · ${FileUtils.formatSize(totalJunkBytes)}",
+                                    title = stringResource(R.string.analyzer_junk_files_title, result.junkFiles.size),
+                                    subtitle = stringResource(R.string.analyzer_junk_files_sub, FileUtils.formatSize(totalJunkBytes)),
                                     enabled = result.junkFiles.isNotEmpty(),
-                                    onClean = { onCleanFiles(result.junkFiles, "Archivos temporales") }
+                                    onClean = { onCleanFiles(result.junkFiles, tempFilesLabel) }
                                 )
                             }
                             item {
                                 CleanerSummaryCard(
-                                    title = "Carpetas vacías (${result.emptyDirectories.size})",
-                                    subtitle = "Directorios sin archivos ni subcarpetas",
+                                    title = stringResource(R.string.analyzer_empty_folders_title, result.emptyDirectories.size),
+                                    subtitle = stringResource(R.string.analyzer_empty_folders_sub),
                                     enabled = result.emptyDirectories.isNotEmpty(),
-                                    onClean = { onCleanFiles(result.emptyDirectories, "Carpetas vacías") }
+                                    onClean = { onCleanFiles(result.emptyDirectories, emptyFoldersLabel) }
                                 )
                             }
                         }
@@ -304,7 +316,7 @@ private fun AnalyzerFileCard(item: FileItem, onDelete: () -> Unit) {
                 )
             }
             IconButton(onClick = onDelete) {
-                Icon(Icons.Rounded.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.action_delete), tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -321,7 +333,7 @@ private fun CleanerSummaryCard(title: String, subtitle: String, enabled: Boolean
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Spacer(modifier = Modifier.width(8.dp))
-            FilledTonalButton(onClick = onClean, enabled = enabled) { Text("Limpiar") }
+            FilledTonalButton(onClick = onClean, enabled = enabled) { Text(stringResource(R.string.action_clean)) }
         }
     }
 }

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.librecx.explorer.LibreCxApp
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.ArchiveEntryInfo
 import org.librecx.explorer.data.model.BatchRenameSpec
@@ -643,7 +644,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     .map { (parentPath, groupItems) ->
                         MediaFolderGroup(
                             folderPath = parentPath,
-                            folderName = File(parentPath).name.ifBlank { "Almacenamiento" },
+                            folderName = File(parentPath).name.ifBlank { app.getString(R.string.label_storage) },
                             items = groupItems,
                             totalBytes = groupItems.sumOf { it.size },
                             latestModified = groupItems.maxOfOrNull { it.lastModified } ?: 0L,
@@ -701,7 +702,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             browserItems = emptyList(),
                             isBrowserLoading = false,
-                            browserError = err.message ?: "Error al conectar con ${location.name}"
+                            browserError = err.message ?: app.getString(R.string.msg_connect_error, location.name)
                         )
                     }
                 }
@@ -731,8 +732,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun backupAppApk(appInfo: InstalledAppInfo) {
         viewModelScope.launch {
             appRepo.backupApk(appInfo).fold(
-                onSuccess = { file -> emitMessage("APK guardado en Descargas/LibreCX_Backups/${file.name}") },
-                onFailure = { emitMessage("Error al extraer APK: ${it.message}") }
+                onSuccess = { file -> emitMessage(app.getString(R.string.msg_apk_saved, file.name)) },
+                onFailure = { emitMessage(app.getString(R.string.msg_apk_extract_error, it.message.orEmpty())) }
             )
         }
     }
@@ -743,7 +744,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             for (appInfo in appsToBackup) {
                 appRepo.backupApk(appInfo).onSuccess { count++ }
             }
-            emitMessage("$count APK(s) guardados en Descargas/LibreCX_Backups")
+            emitMessage(app.getString(R.string.msg_apks_saved, count))
         }
     }
 
@@ -764,7 +765,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (sharedFiles.isEmpty()) {
-                emitMessage("No se pudo preparar el archivo APK para compartir")
+                emitMessage(app.getString(R.string.msg_apk_share_error))
             } else {
                 shareItems(sharedFiles)
             }
@@ -803,10 +804,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             trashRepo.restore(entry).fold(
                 onSuccess = { restored ->
                     MediaScannerHelper.scanFile(app, restored)
-                    emitMessage("Restaurado: ${restored.name}")
+                    emitMessage(app.getString(R.string.msg_restored, restored.name))
                     loadTrash()
                 },
-                onFailure = { emitMessage("No se pudo restaurar: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_restore_error, it.message.orEmpty())) }
             )
         }
     }
@@ -814,8 +815,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTrashItemPermanently(entry: TrashEntry) {
         viewModelScope.launch {
             trashRepo.deletePermanently(entry).fold(
-                onSuccess = { emitMessage("Eliminado permanentemente"); loadTrash() },
-                onFailure = { emitMessage("Error: ${it.message}") }
+                onSuccess = { emitMessage(app.getString(R.string.msg_deleted_permanently)); loadTrash() },
+                onFailure = { emitMessage(app.getString(R.string.msg_error_generic, it.message.orEmpty())) }
             )
         }
     }
@@ -823,8 +824,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun emptyTrash() {
         viewModelScope.launch {
             trashRepo.emptyTrash().fold(
-                onSuccess = { count -> emitMessage("Papelera vaciada ($count elementos)"); loadTrash() },
-                onFailure = { emitMessage("Error al vaciar papelera: ${it.message}") }
+                onSuccess = { count -> emitMessage(app.getString(R.string.msg_trash_emptied, count)); loadTrash() },
+                onFailure = { emitMessage(app.getString(R.string.msg_trash_empty_error, it.message.orEmpty())) }
             )
         }
     }
@@ -856,11 +857,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = if (settings.value.useRecycleBin) trashRepo.moveToTrash(files) else localRepo.deletePermanently(files)
             result.fold(
                 onSuccess = { count ->
-                    emitMessage("$label: $count elementos limpiados")
+                    emitMessage(app.getString(R.string.msg_cleaned_items, label, count))
                     runStorageAnalysis()
                     refreshDashboard()
                 },
-                onFailure = { emitMessage("Error al limpiar: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_clean_error, it.message.orEmpty())) }
             )
         }
     }
@@ -887,7 +888,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val list = state.browserItems
             val indices = list.mapIndexedNotNull { idx, item -> if (item.path in state.selectedPaths) idx else null }
             if (indices.size < 2) {
-                emitMessage("Selecciona el primer y último elemento del rango")
+                emitMessage(app.getString(R.string.msg_select_range_hint))
                 return@update state
             }
             val start = indices.first()
@@ -982,9 +983,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installPackageFile(file: File) {
         viewModelScope.launch {
-            emitMessage("Preparando instalación de ${file.name}...")
+            emitMessage(app.getString(R.string.msg_preparing_install, file.name))
             SplitApkInstaller.installPackage(app, file).onFailure { err ->
-                emitMessage("Error al instalar: ${err.message}")
+                emitMessage(app.getString(R.string.msg_install_error, err.message.orEmpty()))
             }
         }
     }
@@ -1120,9 +1121,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 putExtra("mimeType", "image/*")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            app.startActivity(Intent.createChooser(intent, "Establecer como fondo de pantalla").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent.createChooser(intent, app.getString(R.string.msg_set_wallpaper)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure {
-            emitMessage("No se pudo abrir el selector de fondo de pantalla")
+            emitMessage(app.getString(R.string.msg_wallpaper_error))
         }
     }
 
@@ -1164,9 +1165,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 setDataAndType(uri, mime)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            app.startActivity(Intent.createChooser(intent, "Abrir con").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent.createChooser(intent, app.getString(R.string.action_open_with)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }.onFailure {
-            emitMessage("No hay ninguna aplicación disponible para abrir ${item.name}")
+            emitMessage(app.getString(R.string.msg_no_app_to_open, item.name))
         }
     }
 
@@ -1179,7 +1180,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun shareItems(items: List<FileItem>) {
         val filesOnly = items.filterNot { it.isDirectory }
         if (filesOnly.isEmpty()) {
-            emitMessage("Selecciona al menos un archivo para compartir")
+            emitMessage(app.getString(R.string.msg_select_file_to_share))
             return
         }
         runCatching {
@@ -1206,10 +1207,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }.apply {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            app.startActivity(Intent.createChooser(intent, "Compartir").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            app.startActivity(Intent.createChooser(intent, app.getString(R.string.action_share)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             clearSelection()
         }.onFailure {
-            emitMessage("No se pudo compartir: ${it.message}")
+            emitMessage(app.getString(R.string.msg_share_error, it.message.orEmpty()))
         }
     }
 
@@ -1222,7 +1223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val zipTarget = withContext(Dispatchers.IO) {
                 val tempDir = File(app.cacheDir, "shared_zips").apply { mkdirs() }
-                val name = items.singleOrNull()?.name?.substringBeforeLast('.') ?: "LibreCX_archivos"
+                val name = items.singleOrNull()?.name?.substringBeforeLast('.') ?: "LibreCX_files"
                 File(tempDir, "${name}_${System.currentTimeMillis() % 10000}.zip")
             }
             localRepo.compressToZip(items.map { File(it.path) }, zipTarget).fold(
@@ -1232,7 +1233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     shareItems(listOf(zipItem))
                 },
-                onFailure = { emitMessage("Error al comprimir para compartir: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_compress_share_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1253,8 +1254,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 selectedPaths = emptySet()
             )
         }
-        val verb = if (operation == ClipboardOperation.COPY) "copiado(s)" else "listo(s) para mover"
-        emitMessage("${items.size} elemento(s) $verb. Navega al destino y pulsa Pegar.")
+        val verb = app.getString(
+            if (operation == ClipboardOperation.COPY) R.string.msg_clipboard_copied
+            else R.string.msg_clipboard_ready_move
+        )
+        emitMessage(app.getString(R.string.msg_clipboard_queued, items.size, verb))
     }
 
     fun clearClipboard() = _uiState.update { it.copy(clipboard = null) }
@@ -1270,7 +1274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pendingConflictDeferred?.complete(ConflictAction.CANCEL to false)
         pendingConflictDeferred = null
         _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
-        emitMessage("Operación cancelada")
+        emitMessage(app.getString(R.string.msg_operation_cancelled))
     }
 
     fun pasteClipboardHere() {
@@ -1284,7 +1288,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 var transferred = 0
                 val total = clip.items.size
                 val isMove = clip.operation == ClipboardOperation.MOVE
-                val title = if (isMove) "Moviendo a ${dest.location.name}" else "Subiendo a ${dest.location.name}"
+                val title = app.getString(
+                    if (isMove) R.string.msg_moving_to else R.string.msg_uploading_to,
+                    dest.location.name
+                )
                 try {
                     clip.items.forEachIndexed { idx, item ->
                         ensureActive()
@@ -1341,8 +1348,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     _uiState.update { it.copy(operationProgress = null, clipboard = null) }
                     emitMessage(
-                        if (isMove) "$transferred elemento(s) movidos a ${dest.location.name}"
-                        else "$transferred elemento(s) subidos a ${dest.location.name}"
+                        app.getString(
+                            if (isMove) R.string.msg_moved_to else R.string.msg_uploaded_to,
+                            transferred,
+                            dest.location.name
+                        )
                     )
                     loadRemoteDirectory(dest.location, dest.currentPath)
                 } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1351,7 +1361,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     throw e
                 } catch (e: Throwable) {
                     _uiState.update { it.copy(operationProgress = null) }
-                    emitMessage("Error al transferir: ${e.message}")
+                    emitMessage(app.getString(R.string.msg_transfer_error, e.message.orEmpty()))
                     loadRemoteDirectory(dest.location, dest.currentPath)
                 }
             }
@@ -1359,7 +1369,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (dest !is ScreenDestination.LocalBrowser) {
-            emitMessage("Abre una carpeta local o remota para pegar los archivos")
+            emitMessage(app.getString(R.string.msg_open_folder_to_paste))
             return
         }
 
@@ -1369,7 +1379,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 var downloaded = 0
                 val total = clip.items.size
                 val isMove = clip.operation == ClipboardOperation.MOVE
-                val title = if (isMove) "Moviendo desde ${remoteSource.name}" else "Descargando desde ${remoteSource.name}"
+                val title = app.getString(
+                    if (isMove) R.string.msg_moving_from else R.string.msg_downloading_from,
+                    remoteSource.name
+                )
                 val targetDir = File(dest.path)
                 try {
                     clip.items.forEachIndexed { idx, item ->
@@ -1387,14 +1400,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory)
                             }
                         }.onFailure { err ->
-                            emitMessage("Error con ${item.name}: ${err.message}")
+                            emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
                         }
                     }
                     MediaScannerHelper.scanFile(app, targetDir)
                     _uiState.update { it.copy(operationProgress = null, clipboard = null) }
                     emitMessage(
-                        if (isMove) "$downloaded elemento(s) movidos a ${targetDir.name}"
-                        else "$downloaded elemento(s) descargados en ${targetDir.name}"
+                        app.getString(
+                            if (isMove) R.string.msg_moved_to else R.string.msg_downloaded_to,
+                            downloaded,
+                            targetDir.name
+                        )
                     )
                     invalidateDirCache()
                     loadLocalDirectory(dest.path)
@@ -1428,12 +1444,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
             result.fold(
                 onSuccess = { count ->
-                    emitMessage(if (clip.operation == ClipboardOperation.COPY) "$count elemento(s) copiados" else "$count elemento(s) movidos")
+                    emitMessage(
+                        app.getString(
+                            if (clip.operation == ClipboardOperation.COPY) R.string.msg_items_copied else R.string.msg_items_moved,
+                            count
+                        )
+                    )
                     _uiState.update { it.copy(clipboard = null) }
                     invalidateDirCache()
                     loadLocalDirectory(dest.path)
                 },
-                onFailure = { emitMessage("Error al pegar: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_paste_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1444,15 +1465,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (dest) {
                 is ScreenDestination.LocalBrowser -> localRepo.createFolder(dest.path, name).fold(
                     onSuccess = {
-                        emitMessage("Carpeta creada: ${it.name}")
+                        emitMessage(app.getString(R.string.msg_folder_created, it.name))
                         invalidateDirCache(dest.path)
                         loadLocalDirectory(dest.path)
                     },
-                    onFailure = { emitMessage(it.message ?: "No se pudo crear la carpeta") }
+                    onFailure = { emitMessage(it.message ?: app.getString(R.string.msg_folder_create_error)) }
                 )
                 is ScreenDestination.RemoteBrowser -> remoteRepo.createRemoteFolder(dest.location, dest.currentPath, name).fold(
-                    onSuccess = { emitMessage("Carpeta remota creada: $name"); loadRemoteDirectory(dest.location, dest.currentPath) },
-                    onFailure = { emitMessage(it.message ?: "Error remoto") }
+                    onSuccess = { emitMessage(app.getString(R.string.msg_remote_folder_created, name)); loadRemoteDirectory(dest.location, dest.currentPath) },
+                    onFailure = { emitMessage(it.message ?: app.getString(R.string.msg_remote_error)) }
                 )
                 else -> Unit
             }
@@ -1464,11 +1485,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             localRepo.createFile(dest.path, name).fold(
                 onSuccess = {
-                    emitMessage("Archivo creado: ${it.name}")
+                    emitMessage(app.getString(R.string.msg_file_created, it.name))
                     invalidateDirCache(dest.path)
                     loadLocalDirectory(dest.path)
                 },
-                onFailure = { emitMessage(it.message ?: "No se pudo crear el archivo") }
+                onFailure = { emitMessage(it.message ?: app.getString(R.string.msg_file_create_error)) }
             )
         }
     }
@@ -1480,21 +1501,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (dest is ScreenDestination.RemoteBrowser) {
                 remoteRepo.renameRemoteItem(dest.location, target.path, newName).fold(
                     onSuccess = {
-                        emitMessage("Renombrado a ${newName.trim()}")
+                        emitMessage(app.getString(R.string.msg_renamed_to, newName.trim()))
                         clearSelection()
                         loadRemoteDirectory(dest.location, dest.currentPath)
                     },
-                    onFailure = { emitMessage(it.message ?: "Error al renombrar en servidor") }
+                    onFailure = { emitMessage(it.message ?: app.getString(R.string.msg_remote_rename_error)) }
                 )
             } else {
                 localRepo.rename(target.path, newName).fold(
                     onSuccess = {
-                        emitMessage("Renombrado a ${it.name}")
+                        emitMessage(app.getString(R.string.msg_renamed_to, it.name))
                         invalidateDirCache()
                         clearSelection()
                         reloadDestination(dest)
                     },
-                    onFailure = { emitMessage(it.message ?: "Error al renombrar") }
+                    onFailure = { emitMessage(it.message ?: app.getString(R.string.msg_rename_error)) }
                 )
             }
         }
@@ -1507,12 +1528,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             localRepo.batchRename(items, spec).fold(
                 onSuccess = { count ->
-                    emitMessage("$count elemento(s) renombrados")
+                    emitMessage(app.getString(R.string.msg_batch_renamed, count))
                     invalidateDirCache()
                     clearSelection()
                     reloadDestination(dest)
                 },
-                onFailure = { emitMessage("Error en renombrado en lote: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_batch_rename_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1524,12 +1545,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             localRepo.toggleHideFiles(items.map { File(it.path) }).fold(
                 onSuccess = { count ->
-                    emitMessage("$count elemento(s) actualizados")
+                    emitMessage(app.getString(R.string.msg_items_updated, count))
                     invalidateDirCache()
                     clearSelection()
                     reloadDestination(dest)
                 },
-                onFailure = { emitMessage("Error al ocultar/mostrar: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_hide_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1545,7 +1566,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 for (item in items) {
                     remoteRepo.deleteRemoteItem(dest.location, item.path, item.isDirectory).onSuccess { deleted++ }
                 }
-                emitMessage("$deleted elemento(s) eliminados en el servidor")
+                emitMessage(app.getString(R.string.msg_remote_deleted, deleted))
                 clearSelection()
                 loadRemoteDirectory(dest.location, dest.currentPath)
             }
@@ -1558,13 +1579,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.fold(
                 onSuccess = { count ->
                     if (!permanent) MediaScannerHelper.scanFiles(app, files)
-                    emitMessage("$count elemento(s) ${if (permanent) "eliminados permanentemente" else "enviados a la papelera"}")
+                    emitMessage(
+                        app.getString(
+                            if (permanent) R.string.msg_deleted_count else R.string.msg_moved_to_trash_count,
+                            count
+                        )
+                    )
                     invalidateDirCache()
                     clearSelection()
                     reloadDestination(dest)
                     refreshDashboard()
                 },
-                onFailure = { emitMessage("Error al eliminar: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_delete_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1577,18 +1603,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is ScreenDestination.LocalBrowser -> File(dest.path)
             else -> File(items.first().path).parentFile ?: localRepo.downloadsDirectory()
         }
-        val cleanName = archiveName.trim().ifBlank { "archivo" }.let {
+        val cleanName = archiveName.trim().ifBlank { "archive" }.let {
             if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip"
         }
         viewModelScope.launch {
             localRepo.compressToZip(items.map { File(it.path) }, File(parentDir, cleanName), password?.ifBlank { null }).fold(
                 onSuccess = { zip ->
-                    emitMessage("Comprimido: ${zip.name}")
+                    emitMessage(app.getString(R.string.msg_compressed, zip.name))
                     invalidateDirCache()
                     clearSelection()
                     reloadDestination(dest)
                 },
-                onFailure = { emitMessage("Error al comprimir: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_compress_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1605,13 +1631,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             localRepo.extractArchive(archiveFile, destDir, password?.ifBlank { null }).fold(
                 onSuccess = { out ->
-                    emitMessage("Extraído en ${out.name}")
+                    emitMessage(app.getString(R.string.msg_extracted_to, out.name))
                     invalidateDirCache()
                     closeArchivePreview()
                     clearSelection()
                     reloadDestination(currentDest)
                 },
-                onFailure = { emitMessage("Error al extraer: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_extract_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1623,7 +1649,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onSuccess = { entries ->
                     _uiState.update { it.copy(archivePreview = ArchivePreviewState(archiveFile, entries, sizeBytes)) }
                 },
-                onFailure = { emitMessage("No se pudo abrir el archivo comprimido: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_archive_open_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1658,7 +1684,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     }
                 },
-                onFailure = { emitMessage("No se pudo abrir el archivo: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_file_open_error, it.message.orEmpty())) }
             )
         }
     }
@@ -1677,7 +1703,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveTextEditorContent(newContent: String) {
         val current = _uiState.value.textEditor ?: return
         if (current.isTruncated || current.isReadOnlyLargeFile) {
-            emitMessage("Archivo en modo lectura: ábrelo con otra app para editarlo sin truncar")
+            emitMessage(app.getString(R.string.msg_readonly_save_blocked))
             return
         }
         viewModelScope.launch {
@@ -1690,23 +1716,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val (location, remoteParentDir) = remote
                         remoteRepo.uploadRemoteFile(location, remoteParentDir, current.file).fold(
                             onSuccess = {
-                                emitMessage("Guardado en ${location.name}: ${current.file.name}")
+                                emitMessage(app.getString(R.string.msg_saved_remote, location.name, current.file.name))
                                 _uiState.update { it.copy(textEditor = null) }
                                 reloadDestination(_uiState.value.destination)
                             },
                             onFailure = { err ->
-                                emitMessage("Error al subir cambios al servidor: ${err.message}")
+                                emitMessage(app.getString(R.string.msg_upload_changes_error, err.message.orEmpty()))
                                 _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
                             }
                         )
                     } else {
-                        emitMessage("Guardado: ${current.file.name}")
+                        emitMessage(app.getString(R.string.msg_saved_local, current.file.name))
                         _uiState.update { it.copy(textEditor = null) }
                         reloadDestination(_uiState.value.destination)
                     }
                 },
                 onFailure = {
-                    emitMessage("Error al guardar: ${it.message}")
+                    emitMessage(app.getString(R.string.msg_save_error, it.message.orEmpty()))
                     _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
                 }
             )
@@ -1811,7 +1837,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showCurrentFolderProperties() {
         val dest = _uiState.value.destination as? ScreenDestination.LocalBrowser ?: return
-        val name = File(dest.path).name.ifBlank { "Almacenamiento" }
+        val name = File(dest.path).name.ifBlank { app.getString(R.string.label_storage) }
         showProperties(
             FileItem(
                 path = dest.path,
@@ -1835,7 +1861,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val file = File(path)
         viewModelScope.launch {
             settingsRepo.toggleBookmark(BookmarkItem(name = file.name.ifBlank { path }, path = path))
-            emitMessage("Favoritos actualizados")
+            emitMessage(app.getString(R.string.msg_bookmarks_updated))
         }
     }
 
@@ -1856,7 +1882,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         if (ftpServerState.value.isRunning) {
             FtpServerService.stop(app)
-            emitMessage("Servidor detenido")
+            emitMessage(app.getString(R.string.msg_server_stopped))
         } else {
             val safePort = port.coerceIn(1025, 65535)
             val safeUser = username.ifBlank { "librecx" }
@@ -1875,14 +1901,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 rootPath = localRepo.primaryStorageRoot().absolutePath,
                 mode = mode
             )
-            emitMessage("Iniciando servidor ${mode.label} en puerto $safePort...")
+            emitMessage(app.getString(R.string.msg_starting_server, app.getString(mode.labelRes), safePort))
         }
     }
 
     fun updateFtpSettings(port: Int, anonymous: Boolean, username: String, password: String, readOnly: Boolean) {
         viewModelScope.launch {
             settingsRepo.updateFtpConfig(port, anonymous, username, password, readOnly)
-            emitMessage("Configuración FTP guardada")
+            emitMessage(app.getString(R.string.msg_ftp_config_saved))
         }
     }
 
@@ -1890,11 +1916,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val finalLoc = location.copy(
                 id = location.id.ifBlank { UUID.randomUUID().toString() },
-                name = location.name.ifBlank { location.host.ifBlank { location.protocol.label } }
+                name = location.name.ifBlank { location.host.ifBlank { app.getString(location.protocol.labelRes) } }
             )
             remoteRepo.invalidateSmbPool(finalLoc.id)
             settingsRepo.saveNetworkLocation(finalLoc)
-            emitMessage("Ubicación guardada: ${finalLoc.name}")
+            emitMessage(app.getString(R.string.msg_location_saved, finalLoc.name))
         }
     }
 
@@ -1902,7 +1928,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             remoteRepo.invalidateSmbPool(id)
             settingsRepo.deleteNetworkLocation(id)
-            emitMessage("Ubicación eliminada")
+            emitMessage(app.getString(R.string.msg_location_deleted))
         }
     }
 
@@ -1911,7 +1937,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isScanningLan = true, discoveredHosts = emptyList()) }
             val hosts = remoteRepo.scanLocalNetwork()
             _uiState.update { it.copy(isScanningLan = false, discoveredHosts = hosts) }
-            if (hosts.isEmpty()) emitMessage("No se encontraron dispositivos con servicios compartidos en la red local")
+            if (hosts.isEmpty()) emitMessage(app.getString(R.string.msg_no_lan_devices))
         }
     }
 
@@ -1923,7 +1949,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         activeTransferJob = viewModelScope.launch {
             _uiState.update {
-                it.copy(operationProgress = FileOperationProgress("Abriendo archivo remoto", item.name, 0, 1))
+                it.copy(operationProgress = FileOperationProgress(app.getString(R.string.msg_opening_remote), item.name, 0, 1))
             }
             val cacheFile = withContext(Dispatchers.IO) {
                 val dir = File(app.cacheDir, "remote_open").apply { mkdirs() }
@@ -1954,7 +1980,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         else -> openWithExternalApp(localItem)
                     }
                 },
-                onFailure = { emitMessage("No se pudo abrir ${item.name}: ${it.message}") }
+                onFailure = { emitMessage(app.getString(R.string.msg_open_item_error, item.name, it.message.orEmpty())) }
             )
         }
     }
@@ -1986,22 +2012,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val downloadsDir = withContext(Dispatchers.IO) { localRepo.downloadsDirectory().apply { mkdirs() } }
             var okCount = 0
             val total = items.size
+            val progressTitle = app.getString(R.string.msg_downloading_to_downloads)
             try {
                 items.forEachIndexed { idx, item ->
                     ensureActive()
                     _uiState.update {
-                        it.copy(operationProgress = FileOperationProgress("Descargando a Descargas", item.name, idx, total))
+                        it.copy(operationProgress = FileOperationProgress(progressTitle, item.name, idx, total))
                     }
                     remoteRepo.downloadRemoteItemRecursive(remoteDest.location, item, downloadsDir) { name ->
                         _uiState.update {
-                            it.copy(operationProgress = FileOperationProgress("Descargando a Descargas", name, idx, total))
+                            it.copy(operationProgress = FileOperationProgress(progressTitle, name, idx, total))
                         }
                     }.onSuccess { okCount++ }
-                        .onFailure { err -> emitMessage("Error descargando ${item.name}: ${err.message}") }
+                        .onFailure { err -> emitMessage(app.getString(R.string.msg_download_item_error, item.name, err.message.orEmpty())) }
                 }
                 MediaScannerHelper.scanFile(app, downloadsDir)
                 _uiState.update { it.copy(operationProgress = null) }
-                emitMessage("$okCount elemento(s) guardados en Descargas")
+                emitMessage(app.getString(R.string.msg_saved_to_downloads, okCount))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 _uiState.update { it.copy(operationProgress = null) }
                 throw e
@@ -2070,8 +2097,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (intent != null) {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 app.startActivity(intent)
-            } else emitMessage("Esta aplicación no tiene actividad principal")
-        }.onFailure { emitMessage("No se pudo abrir la aplicación") }
+            } else emitMessage(app.getString(R.string.msg_no_launcher_activity))
+        }.onFailure { emitMessage(app.getString(R.string.msg_open_app_error)) }
     }
 
     fun openAppSystemInfo(packageName: String) {
@@ -2081,7 +2108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             app.startActivity(intent)
-        }.onFailure { emitMessage("No se pudo abrir la información de la app") }
+        }.onFailure { emitMessage(app.getString(R.string.msg_open_app_info_error)) }
     }
 
     fun requestUninstallApp(packageName: String) {
@@ -2091,7 +2118,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             app.startActivity(intent)
-        }.onFailure { emitMessage("No se pudo iniciar la desinstalación") }
+        }.onFailure { emitMessage(app.getString(R.string.msg_uninstall_error)) }
     }
 
     fun selectedFileItems(): List<FileItem> {

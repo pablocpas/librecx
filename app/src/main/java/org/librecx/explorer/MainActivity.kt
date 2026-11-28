@@ -147,7 +147,8 @@ private fun LibreCxRoot(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
             }
-            val label = uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { "Nube / SAF" } ?: "Nube / SAF"
+            val defaultSafLabel = appContext.getString(NetworkProtocol.SAF_CLOUD.labelRes)
+            val label = uri.lastPathSegment?.substringAfterLast(':')?.ifBlank { defaultSafLabel } ?: defaultSafLabel
             viewModel.saveNetworkLocation(
                 NetworkLocation(
                     id = "",

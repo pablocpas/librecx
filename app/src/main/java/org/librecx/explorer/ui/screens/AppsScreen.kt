@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -81,6 +82,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -90,6 +93,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.FileItem
 import org.librecx.explorer.data.model.InstalledAppInfo
 import org.librecx.explorer.data.repository.FileUtils
@@ -97,11 +101,11 @@ import org.librecx.explorer.data.repository.ThumbnailMemoryCache
 import org.librecx.explorer.ui.components.FileListItem
 import org.librecx.explorer.ui.theme.CatApksColor
 
-private enum class AppSortOption(val label: String) {
-    NAME("Nombre (A-Z)"),
-    SIZE_DESC("Tamaño (mayor primero)"),
-    UPDATED_DESC("Actualizadas recientemente"),
-    LEAST_USED("Poco usadas")
+private enum class AppSortOption(@StringRes val labelRes: Int) {
+    NAME(R.string.apps_sort_name),
+    SIZE_DESC(R.string.apps_sort_size),
+    UPDATED_DESC(R.string.apps_sort_updated),
+    LEAST_USED(R.string.apps_sort_least_used)
 }
 
 /**
@@ -131,6 +135,7 @@ fun AppsScreen(
     onOpenApkFile: (FileItem) -> Unit,
     onMessage: (String) -> Unit
 ) {
+    val context = LocalContext.current
     var selectedTab by remember { mutableIntStateOf(if (showSystemApps) 1 else 0) }
     var isSearchActive by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
@@ -155,6 +160,11 @@ fun AppsScreen(
         }
     }
 
+    val resources = LocalResources.current
+    val uninstallErrorMsg = stringResource(R.string.msg_uninstall_error)
+    val systemCannotUninstallMsg = stringResource(R.string.apps_system_cannot_uninstall)
+    val selectRangeHintMsg = stringResource(R.string.apps_select_range_hint)
+
     LaunchedEffect(pendingUninstallQueue) {
         val nextPkg = pendingUninstallQueue.firstOrNull() ?: return@LaunchedEffect
         val intent = Intent(Intent.ACTION_DELETE).apply {
@@ -162,19 +172,19 @@ fun AppsScreen(
         }
         runCatching { uninstallLauncher.launch(intent) }.onFailure {
             pendingUninstallQueue = emptyList()
-            onMessage("No se pudo iniciar la desinstalación")
+            onMessage(uninstallErrorMsg)
         }
     }
 
     fun startUninstallQueue(targets: List<InstalledAppInfo>) {
         val removable = targets.filterNot { it.isSystemApp }.map { it.packageName }
         if (removable.isEmpty()) {
-            onMessage("Las aplicaciones del sistema no se pueden desinstalar directamente")
+            onMessage(systemCannotUninstallMsg)
             return
         }
         val skipped = targets.size - removable.size
         if (skipped > 0) {
-            onMessage("Omitiendo $skipped app(s) del sistema; iniciando desinstalación de ${removable.size}")
+            onMessage(resources.getString(R.string.apps_skipping_system, skipped, removable.size))
         }
         pendingUninstallQueue = removable
     }
@@ -210,12 +220,12 @@ fun AppsScreen(
                     title = { Text("${selectedPackages.size} / ${filteredApps.size}") },
                     navigationIcon = {
                         IconButton(onClick = { selectedPackages = emptySet() }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancelar selección")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel_selection))
                         }
                     },
                     actions = {
                         IconButton(onClick = { selectedPackages = filteredApps.map { it.packageName }.toSet() }) {
-                            Icon(Icons.Rounded.SelectAll, contentDescription = "Seleccionar todo")
+                            Icon(Icons.Rounded.SelectAll, contentDescription = stringResource(R.string.action_select_all))
                         }
                         IconButton(onClick = {
                             val indices = filteredApps.mapIndexedNotNull { i, a -> if (a.packageName in selectedPackages) i else null }
@@ -224,10 +234,10 @@ fun AppsScreen(
                                     .subList(indices.first(), indices.last() + 1)
                                     .map { it.packageName }
                             } else {
-                                onMessage("Selecciona la primera y última app del rango")
+                                onMessage(selectRangeHintMsg)
                             }
                         }) {
-                            Icon(Icons.Rounded.LinearScale, contentDescription = "Seleccionar rango")
+                            Icon(Icons.Rounded.LinearScale, contentDescription = stringResource(R.string.action_select_range))
                         }
                     }
                 )
@@ -235,9 +245,13 @@ fun AppsScreen(
                 TopAppBar(
                     title = {
                         Column {
-                            Text("Aplicaciones", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(stringResource(R.string.local_apps), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = if (selectedTab == 2) "${filteredApks.size} archivos APK" else "${filteredApps.size} aplicaciones",
+                                text = if (selectedTab == 2) {
+                                    stringResource(R.string.apps_apk_files_count, filteredApks.size)
+                                } else {
+                                    stringResource(R.string.apps_count, filteredApps.size)
+                                },
                                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -245,7 +259,7 @@ fun AppsScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                         }
                     },
                     actions = {
@@ -253,19 +267,19 @@ fun AppsScreen(
                             isSearchActive = !isSearchActive
                             if (!isSearchActive) query = ""
                         }) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Buscar")
+                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.action_search))
                         }
                         if (selectedTab != 2) {
                             Box {
                                 IconButton(onClick = { showSortMenu = true }) {
-                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Ordenar")
+                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = stringResource(R.string.action_sort))
                                 }
                                 DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
                                     AppSortOption.entries.forEach { opt ->
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
-                                                    text = opt.label,
+                                                    text = stringResource(opt.labelRes),
                                                     fontWeight = if (sortOption == opt) FontWeight.SemiBold else FontWeight.Normal,
                                                     color = if (sortOption == opt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                                 )
@@ -277,7 +291,7 @@ fun AppsScreen(
                             }
                         }
                         IconButton(onClick = onRefreshApps) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = "Actualizar")
+                            Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_refresh))
                         }
                     }
                 )
@@ -310,7 +324,7 @@ fun AppsScreen(
                         ) {
                             AppBottomBarButton(
                                 icon = Icons.Rounded.DeleteOutline,
-                                label = "Desinstalar",
+                                label = stringResource(R.string.apps_uninstall),
                                 enabled = hasUninstallable && pendingUninstallQueue.isEmpty(),
                                 tint = if (hasUninstallable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline,
                                 onClick = { startUninstallQueue(selectedApps) },
@@ -318,7 +332,7 @@ fun AppsScreen(
                             )
                             AppBottomBarButton(
                                 icon = Icons.Rounded.Archive,
-                                label = "Respaldar",
+                                label = stringResource(R.string.apps_backup),
                                 onClick = {
                                     onBackupMultipleApks(selectedApps)
                                     selectedPackages = emptySet()
@@ -327,7 +341,7 @@ fun AppsScreen(
                             )
                             AppBottomBarButton(
                                 icon = Icons.Rounded.Share,
-                                label = "Compartir",
+                                label = stringResource(R.string.action_share),
                                 onClick = {
                                     onShareAppApks(selectedApps)
                                     selectedPackages = emptySet()
@@ -337,7 +351,7 @@ fun AppsScreen(
                             if (singleSelected != null) {
                                 AppBottomBarButton(
                                     icon = Icons.AutoMirrored.Rounded.OpenInNew,
-                                    label = "Abrir",
+                                    label = stringResource(R.string.action_open),
                                     onClick = {
                                         onLaunch(singleSelected.packageName)
                                         selectedPackages = emptySet()
@@ -346,7 +360,7 @@ fun AppsScreen(
                                 )
                                 AppBottomBarButton(
                                     icon = Icons.Rounded.Info,
-                                    label = "Propiedades",
+                                    label = stringResource(R.string.action_properties),
                                     onClick = { detailSheetApp = singleSelected },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -366,7 +380,7 @@ fun AppsScreen(
                         selectedPackages = emptySet()
                         if (showSystemApps) onToggleSystemApps(false)
                     },
-                    text = { Text("Instaladas") }
+                    text = { Text(stringResource(R.string.apps_tab_installed)) }
                 )
                 Tab(
                     selected = selectedTab == 1,
@@ -375,7 +389,7 @@ fun AppsScreen(
                         selectedPackages = emptySet()
                         if (!showSystemApps) onToggleSystemApps(true)
                     },
-                    text = { Text("Todas") }
+                    text = { Text(stringResource(R.string.apps_tab_all)) }
                 )
                 Tab(
                     selected = selectedTab == 2,
@@ -383,7 +397,7 @@ fun AppsScreen(
                         selectedTab = 2
                         selectedPackages = emptySet()
                     },
-                    text = { Text("APKs (${apkFiles.size})") }
+                    text = { Text(stringResource(R.string.apps_tab_apks, apkFiles.size)) }
                 )
             }
 
@@ -391,13 +405,19 @@ fun AppsScreen(
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text(if (selectedTab == 2) "Buscar archivos APK..." else "Buscar aplicación o paquete...") },
+                    placeholder = {
+                        Text(
+                            stringResource(
+                                if (selectedTab == 2) R.string.apps_search_apks_hint else R.string.apps_search_apps_hint
+                            )
+                        )
+                    },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) },
                     trailingIcon = {
                         IconButton(onClick = {
                             if (query.isNotEmpty()) query = "" else isSearchActive = false
                         }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cerrar búsqueda")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close_search))
                         }
                     },
                     singleLine = true,
@@ -408,7 +428,6 @@ fun AppsScreen(
             }
 
             if (sortOption == AppSortOption.LEAST_USED && !hasUsageAccess && selectedTab != 2) {
-                val ctx = LocalContext.current
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.tertiaryContainer,
@@ -421,7 +440,7 @@ fun AppsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Concede acceso de uso para ordenar por apps menos usadas",
+                            text = stringResource(R.string.apps_usage_access_banner),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onTertiaryContainer,
                             modifier = Modifier.weight(1f)
@@ -429,10 +448,10 @@ fun AppsScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         androidx.compose.material3.TextButton(onClick = {
                             runCatching {
-                                ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
                             }
                         }) {
-                            Text("Permitir", fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_allow), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -445,7 +464,7 @@ fun AppsScreen(
             } else if (selectedTab == 2) {
                 if (filteredApks.isEmpty()) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No se encontraron archivos APK", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stringResource(R.string.apps_no_apks_found), color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 } else {
                     LazyColumn(
@@ -513,14 +532,21 @@ private fun AppListRow(
 ) {
     val context = LocalContext.current
     val cacheKey = "app:${app.packageName}"
-    val subtitle = remember(app.versionName, app.apkSize, app.updatedTime, app.lastUsedTime, showLastUsed) {
+    val lastUsedText = if (showLastUsed) {
+        if (app.lastUsedTime > 0L) {
+            stringResource(R.string.apps_last_used, FileUtils.formatDate(app.lastUsedTime))
+        } else {
+            stringResource(R.string.apps_no_recent_usage)
+        }
+    } else null
+    val subtitle = remember(app.versionName, app.apkSize, app.updatedTime, lastUsedText) {
         buildString {
             append("v").append(app.versionName)
             append("  ·  ")
             append(FileUtils.formatSize(app.apkSize))
-            if (showLastUsed) {
+            if (lastUsedText != null) {
                 append("  ·  ")
-                append(if (app.lastUsedTime > 0L) "Uso: ${FileUtils.formatDate(app.lastUsedTime)}" else "Sin uso reciente")
+                append(lastUsedText)
             } else if (app.updatedTime > 0L) {
                 append("  ·  ")
                 append(FileUtils.formatDate(app.updatedTime))
@@ -579,7 +605,7 @@ private fun AppListRow(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
                         Text(
-                            text = "Sistema",
+                            text = stringResource(R.string.label_system),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
@@ -605,6 +631,7 @@ private fun AppFastCheckbox(checked: Boolean, onClick: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    val checkboxDesc = stringResource(if (checked) R.string.action_deselect else R.string.action_select)
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -612,7 +639,7 @@ private fun AppFastCheckbox(checked: Boolean, onClick: () -> Unit) {
             .semantics {
                 role = Role.Checkbox
                 selected = checked
-                contentDescription = if (checked) "Quitar selección" else "Seleccionar"
+                contentDescription = checkboxDesc
             }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -628,7 +655,7 @@ private fun AppFastCheckbox(checked: Boolean, onClick: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             if (checked) {
-                Icon(Icons.Rounded.Check, contentDescription = "Seleccionado", tint = onPrimary, modifier = Modifier.size(14.dp))
+                Icon(Icons.Rounded.Check, contentDescription = stringResource(R.string.action_selected), tint = onPrimary, modifier = Modifier.size(14.dp))
             }
         }
     }
@@ -684,6 +711,7 @@ private fun AppActionsAndPropertiesSheet(
 ) {
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+    val packageCopiedMsg = stringResource(R.string.apps_package_copied)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -700,7 +728,7 @@ private fun AppActionsAndPropertiesSheet(
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${FileUtils.formatSize(app.apkSize)} · Instalada: ${FileUtils.formatDate(app.installedTime)}",
+                    text = stringResource(R.string.apps_installed_date, FileUtils.formatSize(app.apkSize), FileUtils.formatDate(app.installedTime)),
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -708,40 +736,40 @@ private fun AppActionsAndPropertiesSheet(
             Spacer(modifier = Modifier.height(6.dp))
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("Abrir aplicación") },
+                headlineContent = { Text(stringResource(R.string.apps_open_app)) },
                 leadingContent = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
                 modifier = Modifier.clickable(onClick = onLaunch)
             )
             if (!app.isSystemApp) {
                 ListItem(
-                    headlineContent = { Text("Desinstalar", color = MaterialTheme.colorScheme.error) },
+                    headlineContent = { Text(stringResource(R.string.apps_uninstall), color = MaterialTheme.colorScheme.error) },
                     leadingContent = { Icon(Icons.Rounded.DeleteOutline, null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clickable(onClick = onUninstall)
                 )
             }
             ListItem(
-                headlineContent = { Text("Respaldar APK") },
-                supportingContent = { Text("Guardar en Descargas/LibreCX_Backups") },
+                headlineContent = { Text(stringResource(R.string.apps_backup_apk)) },
+                supportingContent = { Text(stringResource(R.string.apps_backup_apk_sub)) },
                 leadingContent = { Icon(Icons.Rounded.Archive, null) },
                 modifier = Modifier.clickable(onClick = onBackupApk)
             )
             ListItem(
-                headlineContent = { Text("Compartir APK") },
+                headlineContent = { Text(stringResource(R.string.apps_share_apk)) },
                 leadingContent = { Icon(Icons.Rounded.Share, null) },
                 modifier = Modifier.clickable(onClick = onShareApk)
             )
             ListItem(
-                headlineContent = { Text("Información en ajustes del sistema") },
+                headlineContent = { Text(stringResource(R.string.apps_system_info)) },
                 leadingContent = { Icon(Icons.Rounded.SettingsApplications, null) },
                 modifier = Modifier.clickable(onClick = onOpenSystemInfo)
             )
             ListItem(
-                headlineContent = { Text("Copiar nombre del paquete") },
+                headlineContent = { Text(stringResource(R.string.apps_copy_package)) },
                 supportingContent = { Text(app.packageName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingContent = { Icon(Icons.Rounded.Info, null) },
                 modifier = Modifier.clickable {
                     clipboard.setText(AnnotatedString(app.packageName))
-                    onCopied("Paquete copiado")
+                    onCopied(packageCopiedMsg)
                     onDismiss()
                 }
             )

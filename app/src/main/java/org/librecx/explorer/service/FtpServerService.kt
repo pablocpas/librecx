@@ -65,7 +65,7 @@ class FtpServerService : Service() {
         createNotificationChannel()
 
         // Immediately enter foreground before opening sockets so Android 12+ never throws ForegroundServiceDidNotStartInTimeException
-        val startingNotification = buildNotification(mode, "Iniciando en puerto $port…")
+        val startingNotification = buildNotification(mode, getString(R.string.svc_starting_port, port))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, startingNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
@@ -128,7 +128,7 @@ class FtpServerService : Service() {
             _state.value = FtpServerState(
                 isRunning = false,
                 mode = mode,
-                errorMessage = "No se pudo iniciar el servidor ${mode.label}: ${e.message}"
+                errorMessage = getString(R.string.svc_start_error, getString(mode.labelRes), e.message.orEmpty())
             )
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -153,10 +153,10 @@ class FtpServerService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Acceso desde PC (FTP / Web)",
+                getString(R.string.svc_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Mantiene activo el servidor local FTP o Web de LibreCX"
+                description = getString(R.string.svc_channel_desc)
             }
             val nm = getSystemService(NotificationManager::class.java)
             nm?.createNotificationChannel(channel)
@@ -178,11 +178,11 @@ class FtpServerService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
-            .setContentTitle("LibreCX · Servidor ${mode.label} activo")
-            .setContentText("Conecta desde tu ordenador en $url")
+            .setContentTitle(getString(R.string.svc_notif_title, getString(mode.labelRes)))
+            .setContentText(getString(R.string.svc_notif_text, url))
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(0, "Detener", stopIntent)
+            .addAction(0, getString(R.string.action_stop), stopIntent)
             .build()
     }
 

@@ -118,6 +118,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -134,6 +135,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
+import org.librecx.explorer.R
 import org.librecx.explorer.data.repository.ThumbnailMemoryCache
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.BatchRenameSpec
@@ -349,11 +351,11 @@ fun SegmentedStorageBar(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            LegendDot("Imágenes", CatImagesColor)
-            LegendDot("Vídeos", CatVideosColor)
-            LegendDot("Audio", CatAudioColor)
-            LegendDot("Docs", CatDocumentsColor)
-            LegendDot("Apps", CatAppsColor)
+            LegendDot(stringResource(R.string.cat_images), CatImagesColor)
+            LegendDot(stringResource(R.string.cat_videos), CatVideosColor)
+            LegendDot(stringResource(R.string.cat_audio), CatAudioColor)
+            LegendDot(stringResource(R.string.cat_docs_short), CatDocumentsColor)
+            LegendDot(stringResource(R.string.cat_apps_short), CatAppsColor)
         }
     }
 }
@@ -375,7 +377,7 @@ private fun LegendDot(label: String, color: Color) {
 fun CxPathBar(
     path: String,
     rootPath: String,
-    rootLabel: String = "Almacenamiento",
+    rootLabel: String = stringResource(R.string.label_storage),
     storageSpace: Pair<Long, Long>? = null,
     onGoHome: () -> Unit,
     onNavigateUp: () -> Unit,
@@ -386,7 +388,7 @@ fun CxPathBar(
     LaunchedEffect(path) {
         scrollState.scrollTo(scrollState.maxValue)
     }
-    val segments = remember(path, rootPath) {
+    val segments = remember(path, rootPath, rootLabel) {
         val list = mutableListOf<Pair<String, String>>()
         if (path.startsWith(rootPath)) {
             list.add(rootLabel to rootPath)
@@ -423,7 +425,7 @@ fun CxPathBar(
             IconButton(onClick = onGoHome, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.Home,
-                    contentDescription = "Inicio",
+                    contentDescription = stringResource(R.string.label_home),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp)
                 )
@@ -431,7 +433,7 @@ fun CxPathBar(
             IconButton(onClick = onNavigateUp, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = Icons.Rounded.ArrowUpward,
-                    contentDescription = "Subir nivel",
+                    contentDescription = stringResource(R.string.browser_up_level),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(24.dp)
                 )
@@ -544,17 +546,18 @@ fun FileListItem(
             )
             if (!compact) {
                 Spacer(modifier = Modifier.height(2.dp))
-                val subtitle = remember(item.isDirectory, item.childCount, item.formattedSize, item.size, item.formattedDate, item.lastModified) {
+                val dirLabel = if (item.isDirectory) {
+                    val c = item.childCount
+                    when {
+                        c == null -> stringResource(R.string.label_folder)
+                        c >= 1000 -> stringResource(R.string.browser_items_over_1000)
+                        else -> stringResource(R.string.browser_items_count, c)
+                    }
+                } else ""
+                val subtitle = remember(item.isDirectory, dirLabel, item.formattedSize, item.size, item.formattedDate, item.lastModified) {
                     buildString {
                         if (item.isDirectory) {
-                            val c = item.childCount
-                            append(
-                                when {
-                                    c == null -> "Carpeta"
-                                    c >= 1000 -> "1000+ elementos"
-                                    else -> "$c elementos"
-                                }
-                            )
+                            append(dirLabel)
                         } else {
                             append(item.formattedSize.ifEmpty { FileUtils.formatSize(item.size) })
                         }
@@ -590,6 +593,7 @@ private fun CxFastRowCheckbox(
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    val checkboxDesc = stringResource(if (checked) R.string.action_deselect else R.string.action_select)
     Box(
         modifier = Modifier
             .size(48.dp)
@@ -597,7 +601,7 @@ private fun CxFastRowCheckbox(
             .semantics {
                 role = Role.Checkbox
                 selected = checked
-                contentDescription = if (checked) "Quitar selección" else "Seleccionar"
+                contentDescription = checkboxDesc
             }
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
@@ -615,7 +619,7 @@ private fun CxFastRowCheckbox(
             if (checked) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = "Seleccionado",
+                    contentDescription = stringResource(R.string.action_selected),
                     tint = onPrimary,
                     modifier = Modifier.size(14.dp)
                 )
@@ -670,7 +674,7 @@ fun FileGridItem(
                     if (isSelected) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Seleccionado",
+                            contentDescription = stringResource(R.string.action_selected),
                             tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -690,9 +694,9 @@ fun FileGridItem(
                     text = if (item.isDirectory) {
                         val c = item.childCount
                         when {
-                            c == null -> "Carpeta"
-                            c >= 1000 -> "1000+ ítems"
-                            else -> "$c ítems"
+                            c == null -> stringResource(R.string.label_folder)
+                            c >= 1000 -> stringResource(R.string.browser_items_over_1000)
+                            else -> stringResource(R.string.browser_items_count, c)
                         }
                     } else {
                         item.formattedSize.ifEmpty { FileUtils.formatSize(item.size) }
@@ -768,7 +772,7 @@ fun CxPasteBottomBar(
     onNewFolder: () -> Unit,
     onCancel: () -> Unit
 ) {
-    val verb = if (clipboard.operation == ClipboardOperation.COPY) "Copiar" else "Mover"
+    val verb = stringResource(if (clipboard.operation == ClipboardOperation.COPY) R.string.action_copy else R.string.action_move)
     Surface(
         tonalElevation = 6.dp,
         shadowElevation = 8.dp,
@@ -792,7 +796,7 @@ fun CxPasteBottomBar(
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Cancelar", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelLarge)
                 }
                 if (canCreateFolder) {
                     TextButton(
@@ -801,7 +805,7 @@ fun CxPasteBottomBar(
                     ) {
                         Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Carpeta", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.label_folder), style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 Button(
@@ -810,11 +814,11 @@ fun CxPasteBottomBar(
                 ) {
                     Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Pegar (${clipboard.items.size})", style = MaterialTheme.typography.labelLarge)
+                    Text(stringResource(R.string.action_paste_count, clipboard.items.size), style = MaterialTheme.typography.labelLarge)
                 }
             }
             Text(
-                text = "$verb ${clipboard.items.size} elemento(s) — navega al destino y pulsa Pegar",
+                text = stringResource(R.string.clipboard_hint, verb, clipboard.items.size),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
@@ -860,11 +864,11 @@ fun SelectionActionBottomBar(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ActionBarButton(Icons.Rounded.ContentCopy, "Copiar", onCopy, Modifier.weight(1f))
-                    ActionBarButton(Icons.AutoMirrored.Rounded.DriveFileMove, "Mover", onMove, Modifier.weight(1f))
-                    ActionBarButton(Icons.Rounded.DriveFileRenameOutline, "Renombrar", onRename, Modifier.weight(1f))
-                    ActionBarButton(Icons.Rounded.Delete, "Eliminar", onDelete, Modifier.weight(1f))
-                    ActionBarButton(Icons.Rounded.MoreVert, "Más", onMoreClick, Modifier.weight(1f))
+                    ActionBarButton(Icons.Rounded.ContentCopy, stringResource(R.string.action_copy), onCopy, Modifier.weight(1f))
+                    ActionBarButton(Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(R.string.action_move), onMove, Modifier.weight(1f))
+                    ActionBarButton(Icons.Rounded.DriveFileRenameOutline, stringResource(R.string.action_rename), onRename, Modifier.weight(1f))
+                    ActionBarButton(Icons.Rounded.Delete, stringResource(R.string.action_delete), onDelete, Modifier.weight(1f))
+                    ActionBarButton(Icons.Rounded.MoreVert, stringResource(R.string.action_more), onMoreClick, Modifier.weight(1f))
                 }
             }
         }
@@ -936,12 +940,12 @@ fun CxViewSortBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Vista y ordenación", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.browser_view_and_sort), style = MaterialTheme.typography.titleLarge)
                 if (hasFolderOverride) {
                     TextButton(onClick = {
                         applyToFolderOnly = false
                         onResetFolderOverride()
-                    }) { Text("Usar global") }
+                    }) { Text(stringResource(R.string.view_use_global)) }
                 }
             }
 
@@ -957,9 +961,9 @@ fun CxViewSortBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Aplicar solo a esta carpeta", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            Text(stringResource(R.string.view_apply_folder_only), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                             Text(
-                                text = "Recuerda la vista y ordenación de este directorio",
+                                text = stringResource(R.string.view_apply_folder_sub),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -970,7 +974,7 @@ fun CxViewSortBottomSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Diseño", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.view_layout), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     ViewMode.entries.forEachIndexed { idx, mode ->
                         val icon = when (mode) {
@@ -983,12 +987,12 @@ fun CxViewSortBottomSheet(
                             onClick = { onViewModeChange(mode, canApplyPerFolder && applyToFolderOnly) },
                             shape = SegmentedButtonDefaults.itemShape(idx, ViewMode.entries.size),
                             icon = { Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp)) }
-                        ) { Text(mode.label, maxLines = 1) }
+                        ) { Text(stringResource(mode.labelRes), maxLines = 1) }
                     }
                 }
                 if (settings.viewMode == ViewMode.GRID) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Columnas:", style = MaterialTheme.typography.bodyMedium)
+                        Text(stringResource(R.string.view_columns), style = MaterialTheme.typography.bodyMedium)
                         listOf(2, 3, 4).forEach { col ->
                             FilterChip(
                                 selected = settings.gridColumns == col,
@@ -998,20 +1002,20 @@ fun CxViewSortBottomSheet(
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Ocultar nombres en cuadrícula", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Text(stringResource(R.string.view_hide_grid_names), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                         Switch(checked = settings.hideGridFilename, onCheckedChange = onHideGridFilenameChange)
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Ordenar por", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.view_sort_by), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SortField.entries.forEach { field ->
                         FilterChip(
                             selected = settings.sortField == field,
                             onClick = { onSortChange(field, settings.sortOrder, canApplyPerFolder && applyToFolderOnly) },
-                            label = { Text(field.label) },
+                            label = { Text(stringResource(field.labelRes)) },
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -1022,7 +1026,7 @@ fun CxViewSortBottomSheet(
                             selected = settings.sortOrder == order,
                             onClick = { onSortChange(settings.sortField, order, canApplyPerFolder && applyToFolderOnly) },
                             shape = SegmentedButtonDefaults.itemShape(idx, SortOrder.entries.size)
-                        ) { Text(if (order == SortOrder.ASCENDING) "Ascendente ▲" else "Descendente ▼") }
+                        ) { Text(stringResource(if (order == SortOrder.ASCENDING) R.string.sort_ascending_arrow else R.string.sort_descending_arrow)) }
                     }
                 }
             }
@@ -1031,15 +1035,15 @@ fun CxViewSortBottomSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mostrar archivos ocultos", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.view_show_hidden), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = settings.showHiddenFiles, onCheckedChange = onShowHiddenChange)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Mostrar miniaturas", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.view_show_thumbnails), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = settings.showThumbnails, onCheckedChange = onShowThumbnailsChange)
                 }
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Carpetas primero", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.view_folders_first), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                     Switch(checked = settings.foldersFirst, onCheckedChange = onFoldersFirstChange)
                 }
             }
@@ -1078,7 +1082,7 @@ fun CxSelectionMoreBottomSheet(
         LazyColumn(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             item {
                 Text(
-                    text = single?.name ?: "${selectedItems.size} elementos seleccionados",
+                    text = single?.name ?: stringResource(R.string.more_selected_count, selectedItems.size),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1090,8 +1094,8 @@ fun CxSelectionMoreBottomSheet(
             if (isRemote) {
                 item {
                     ListItem(
-                        headlineContent = { Text("Descargar a Descargas") },
-                        supportingContent = { Text("Guarda los elementos seleccionados en el dispositivo") },
+                        headlineContent = { Text(stringResource(R.string.more_download_to_downloads)) },
+                        supportingContent = { Text(stringResource(R.string.more_download_to_downloads_sub)) },
                         leadingContent = { Icon(Icons.Rounded.Download, null) },
                         modifier = Modifier.clickable { onDismiss(); onDownloadToDownloads() }
                     )
@@ -1100,7 +1104,7 @@ fun CxSelectionMoreBottomSheet(
                 if (hasFiles) {
                     item {
                         ListItem(
-                            headlineContent = { Text("Compartir") },
+                            headlineContent = { Text(stringResource(R.string.action_share)) },
                             leadingContent = { Icon(Icons.Rounded.Share, null) },
                             modifier = Modifier.clickable { onDismiss(); onShare() }
                         )
@@ -1108,14 +1112,14 @@ fun CxSelectionMoreBottomSheet(
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text("Comprimir y compartir") },
+                        headlineContent = { Text(stringResource(R.string.more_compress_and_share)) },
                         leadingContent = { Icon(Icons.Rounded.FolderZip, null) },
                         modifier = Modifier.clickable { onDismiss(); onCompressAndShare() }
                     )
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text("Comprimir (.zip)") },
+                        headlineContent = { Text(stringResource(R.string.more_compress_zip)) },
                         leadingContent = { Icon(Icons.Rounded.FolderZip, null) },
                         modifier = Modifier.clickable { onDismiss(); onCompress() }
                     )
@@ -1123,14 +1127,14 @@ fun CxSelectionMoreBottomSheet(
                 if (isArchive) {
                     item {
                         ListItem(
-                            headlineContent = { Text("Extraer en subcarpeta") },
+                            headlineContent = { Text(stringResource(R.string.more_extract_subfolder)) },
                             leadingContent = { Icon(Icons.Rounded.Unarchive, null) },
                             modifier = Modifier.clickable { onDismiss(); onExtractSubfolder(single) }
                         )
                     }
                     item {
                         ListItem(
-                            headlineContent = { Text("Extraer aquí") },
+                            headlineContent = { Text(stringResource(R.string.more_extract_here)) },
                             leadingContent = { Icon(Icons.Rounded.Unarchive, null) },
                             modifier = Modifier.clickable { onDismiss(); onExtractHere(single) }
                         )
@@ -1138,7 +1142,7 @@ fun CxSelectionMoreBottomSheet(
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text(if (allHidden) "Mostrar (quitar punto)" else "Ocultar") },
+                        headlineContent = { Text(stringResource(if (allHidden) R.string.more_unhide else R.string.more_hide)) },
                         leadingContent = { Icon(Icons.Rounded.VisibilityOff, null) },
                         modifier = Modifier.clickable { onDismiss(); onToggleHide() }
                     )
@@ -1147,21 +1151,21 @@ fun CxSelectionMoreBottomSheet(
             if (single != null && !single.isDirectory) {
                 item {
                     ListItem(
-                        headlineContent = { Text("Abrir con...") },
+                        headlineContent = { Text(stringResource(R.string.action_open_with_dots)) },
                         leadingContent = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
                         modifier = Modifier.clickable { onDismiss(); onOpenWith(single) }
                     )
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text("Abrir como...") },
+                        headlineContent = { Text(stringResource(R.string.action_open_as)) },
                         leadingContent = { Icon(Icons.AutoMirrored.Rounded.OpenInNew, null) },
                         modifier = Modifier.clickable { onDismiss(); onOpenAs(single) }
                     )
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text("Editar como texto") },
+                        headlineContent = { Text(stringResource(R.string.more_edit_as_text)) },
                         leadingContent = { Icon(Icons.Rounded.Edit, null) },
                         modifier = Modifier.clickable { onDismiss(); onEditAsText(single) }
                     )
@@ -1170,7 +1174,7 @@ fun CxSelectionMoreBottomSheet(
             if (!isRemote && showOpenParent && single != null) {
                 item {
                     ListItem(
-                        headlineContent = { Text("Abrir ubicación") },
+                        headlineContent = { Text(stringResource(R.string.more_open_location)) },
                         leadingContent = { Icon(Icons.Rounded.FolderOpen, null) },
                         modifier = Modifier.clickable { onDismiss(); onOpenParent(single) }
                     )
@@ -1179,7 +1183,7 @@ fun CxSelectionMoreBottomSheet(
             if (!isRemote && single != null && single.isDirectory) {
                 item {
                     ListItem(
-                        headlineContent = { Text("Añadir a favoritos") },
+                        headlineContent = { Text(stringResource(R.string.browser_add_bookmark)) },
                         leadingContent = { Icon(Icons.Rounded.BookmarkAdd, null) },
                         modifier = Modifier.clickable { onDismiss(); onBookmarkFolder(single) }
                     )
@@ -1188,14 +1192,14 @@ fun CxSelectionMoreBottomSheet(
             if (single != null) {
                 item {
                     ListItem(
-                        headlineContent = { Text("Copiar ruta") },
+                        headlineContent = { Text(stringResource(R.string.more_copy_path)) },
                         leadingContent = { Icon(Icons.Rounded.Link, null) },
                         modifier = Modifier.clickable { onDismiss(); onCopyPath(single.path) }
                     )
                 }
                 item {
                     ListItem(
-                        headlineContent = { Text(if (isRemote) "Propiedades" else "Propiedades y checksums") },
+                        headlineContent = { Text(stringResource(if (isRemote) R.string.action_properties else R.string.more_properties_checksums)) },
                         leadingContent = { Icon(Icons.Rounded.Info, null) },
                         modifier = Modifier.clickable { onDismiss(); onProperties(single) }
                     )
@@ -1233,7 +1237,7 @@ fun CxOpenLocationsBottomSheet(
                 ) {
                     Icon(Icons.Rounded.Layers, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     Text(
-                        text = "Carpetas abiertas (${openLocations.size})",
+                        text = stringResource(R.string.browser_open_folders_count, openLocations.size),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1242,18 +1246,20 @@ fun CxOpenLocationsBottomSheet(
             }
             items(openLocations) { loc ->
                 val isCurrent = loc == currentDestination
+                val storageLabel = stringResource(R.string.label_storage)
+                val folderLabel = stringResource(R.string.label_folder)
                 val (label, subtitle, isRemoteLoc) = when (loc) {
                     is ScreenDestination.LocalBrowser -> Triple(
-                        File(loc.path).name.ifBlank { "Almacenamiento" },
+                        File(loc.path).name.ifBlank { storageLabel },
                         loc.path,
                         false
                     )
                     is ScreenDestination.RemoteBrowser -> Triple(
                         loc.location.name,
-                        "${loc.location.protocol.label} · ${loc.currentPath}",
+                        "${stringResource(loc.location.protocol.labelRes)} · ${loc.currentPath}",
                         true
                     )
-                    else -> Triple("Carpeta", "", false)
+                    else -> Triple(folderLabel, "", false)
                 }
                 ListItem(
                     headlineContent = {
@@ -1280,13 +1286,13 @@ fun CxOpenLocationsBottomSheet(
                             if (isCurrent) {
                                 Icon(
                                     imageVector = Icons.Rounded.Check,
-                                    contentDescription = "Activa",
+                                    contentDescription = stringResource(R.string.action_active),
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             } else {
                                 IconButton(onClick = { onRemove(loc) }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Quitar", modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_remove), modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -1337,17 +1343,17 @@ fun CxBatchRenameDialog(
             modifier = Modifier.fillMaxSize(),
             topBar = {
                 TopAppBar(
-                    title = { Text("Renombrado en lote (${items.size})") },
+                    title = { Text(stringResource(R.string.batch_rename_title, items.size)) },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancelar")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
                         }
                     },
                     actions = {
                         FilledTonalButton(
                             onClick = { onConfirm(spec) },
                             modifier = Modifier.padding(end = 12.dp)
-                        ) { Text("Renombrar") }
+                        ) { Text(stringResource(R.string.action_rename)) }
                     }
                 )
             }
@@ -1368,7 +1374,7 @@ fun CxBatchRenameDialog(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("Vista previa", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.batch_rename_preview), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             preview.take(6).forEach { (item, newName) ->
                                 Text(
                                     text = "${item.name}  →  $newName",
@@ -1379,7 +1385,7 @@ fun CxBatchRenameDialog(
                             }
                             if (preview.size > 6) {
                                 Text(
-                                    text = "… y ${preview.size - 6} más",
+                                    text = stringResource(R.string.batch_rename_more, preview.size - 6),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1389,8 +1395,8 @@ fun CxBatchRenameDialog(
                 }
                 item(key = "chips") {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = false, onClick = { namePattern += "[Nombre]" }, label = { Text("Nombre") })
-                        FilterChip(selected = false, onClick = { namePattern += "[Número]" }, label = { Text("Número") })
+                        FilterChip(selected = false, onClick = { namePattern += "[Nombre]" }, label = { Text(stringResource(R.string.sort_name)) })
+                        FilterChip(selected = false, onClick = { namePattern += "[Número]" }, label = { Text(stringResource(R.string.batch_rename_number)) })
                         FilterChip(selected = false, onClick = { namePattern += "[Número fijo]" }, label = { Text("01") })
                     }
                 }
@@ -1399,14 +1405,14 @@ fun CxBatchRenameDialog(
                         OutlinedTextField(
                             value = namePattern,
                             onValueChange = { namePattern = it },
-                            label = { Text("Patrón nombre") },
+                            label = { Text(stringResource(R.string.batch_rename_pattern)) },
                             singleLine = true,
                             modifier = Modifier.weight(2f)
                         )
                         OutlinedTextField(
                             value = extPattern,
                             onValueChange = { extPattern = it },
-                            label = { Text("Ext.") },
+                            label = { Text(stringResource(R.string.batch_rename_ext)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1417,14 +1423,14 @@ fun CxBatchRenameDialog(
                         OutlinedTextField(
                             value = startNumText,
                             onValueChange = { startNumText = it.filter(Char::isDigit) },
-                            label = { Text("Inicio") },
+                            label = { Text(stringResource(R.string.batch_rename_start)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = paddingText,
                             onValueChange = { paddingText = it.filter(Char::isDigit) },
-                            label = { Text("Dígitos") },
+                            label = { Text(stringResource(R.string.batch_rename_digits)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1435,14 +1441,14 @@ fun CxBatchRenameDialog(
                         OutlinedTextField(
                             value = findText,
                             onValueChange = { findText = it },
-                            label = { Text("Buscar") },
+                            label = { Text(stringResource(R.string.batch_rename_find)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
                         OutlinedTextField(
                             value = replaceWith,
                             onValueChange = { replaceWith = it },
-                            label = { Text("Reemplazar") },
+                            label = { Text(stringResource(R.string.batch_rename_replace)) },
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -1463,41 +1469,41 @@ fun CxConflictResolutionDialog(
 
     AlertDialog(
         onDismissRequest = { onResolve(ConflictAction.CANCEL, false) },
-        title = { Text("El archivo ya existe") },
+        title = { Text(stringResource(R.string.conflict_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(File(prompt.destinationFile).name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "Origen: ${FileUtils.formatSize(prompt.sourceSize)} · ${FileUtils.formatDate(prompt.sourceModified)}",
+                    stringResource(R.string.conflict_source, FileUtils.formatSize(prompt.sourceSize), FileUtils.formatDate(prompt.sourceModified)),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Text(
-                    "Destino: ${FileUtils.formatSize(prompt.destSize)} · ${FileUtils.formatDate(prompt.destModified)}",
+                    stringResource(R.string.conflict_dest, FileUtils.formatSize(prompt.destSize), FileUtils.formatDate(prompt.destModified)),
                     style = MaterialTheme.typography.bodySmall
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = applyToAll, onCheckedChange = { applyToAll = it })
-                    Text("Aplicar a todos", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.conflict_apply_all), style = MaterialTheme.typography.bodyMedium)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Button(onClick = { onResolve(ConflictAction.OVERWRITE, applyToAll) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Sobrescribir")
+                        Text(stringResource(R.string.conflict_overwrite))
                     }
                     OutlinedButton(onClick = { onResolve(ConflictAction.OVERWRITE_IF_NEWER, applyToAll) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Sobrescribir solo si es más reciente")
+                        Text(stringResource(R.string.conflict_overwrite_newer))
                     }
                     OutlinedButton(onClick = { onResolve(ConflictAction.RENAME, applyToAll) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Renombrar automáticamente")
+                        Text(stringResource(R.string.conflict_auto_rename))
                     }
                     OutlinedButton(onClick = { onResolve(ConflictAction.SKIP, applyToAll) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Omitir")
+                        Text(stringResource(R.string.conflict_skip))
                     }
                 }
             }
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = { onResolve(ConflictAction.CANCEL, false) }) { Text("Cancelar") }
+            TextButton(onClick = { onResolve(ConflictAction.CANCEL, false) }) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -1531,7 +1537,7 @@ fun CxOperationProgressDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onCancel) { Text("Cancelar") }
+            TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -1557,40 +1563,40 @@ fun CxSearchFilterSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Filtros de búsqueda", style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.search_filters_title), style = MaterialTheme.typography.titleLarge)
                 TextButton(onClick = {
                     onApply(SearchFilter())
                     onDismiss()
-                }) { Text("Restablecer") }
+                }) { Text(stringResource(R.string.action_reset)) }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tipo de archivo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.search_file_type), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = category == null, onClick = { category = null }, label = { Text("Todos") })
+                    FilterChip(selected = category == null, onClick = { category = null }, label = { Text(stringResource(R.string.action_all)) })
                     listOf(
                         FileCategory.IMAGE, FileCategory.VIDEO, FileCategory.AUDIO,
                         FileCategory.DOCUMENT, FileCategory.APK, FileCategory.ARCHIVE, FileCategory.CODE
                     ).forEach { cat ->
-                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(cat.label) })
+                        FilterChip(selected = category == cat, onClick = { category = cat }, label = { Text(stringResource(cat.labelRes)) })
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Fecha de modificación", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.search_modified_date), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SearchDateFilter.entries.forEach { df ->
-                        FilterChip(selected = dateFilter == df, onClick = { dateFilter = df }, label = { Text(df.label) })
+                        FilterChip(selected = dateFilter == df, onClick = { dateFilter = df }, label = { Text(stringResource(df.labelRes)) })
                     }
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Tamaño", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(stringResource(R.string.sort_size), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SearchSizeFilter.entries.forEach { sf ->
-                        FilterChip(selected = sizeFilter == sf, onClick = { sizeFilter = sf }, label = { Text(sf.label) })
+                        FilterChip(selected = sizeFilter == sf, onClick = { sizeFilter = sf }, label = { Text(stringResource(sf.labelRes)) })
                     }
                 }
             }
@@ -1601,7 +1607,7 @@ fun CxSearchFilterSheet(
                     onDismiss()
                 },
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Aplicar filtros") }
+            ) { Text(stringResource(R.string.search_apply_filters)) }
         }
     }
 }
@@ -1618,27 +1624,27 @@ fun CxCompressDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Comprimir en ZIP") },
+        title = { Text(stringResource(R.string.zip_title)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nombre del archivo .zip") },
+                    label = { Text(stringResource(R.string.zip_filename_hint)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Proteger con contraseña (AES-256)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    Text(stringResource(R.string.zip_password_protect), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                     Switch(checked = usePassword, onCheckedChange = { usePassword = it })
                 }
                 if (usePassword) {
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Contraseña") },
+                        label = { Text(stringResource(R.string.net_password)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1649,10 +1655,10 @@ fun CxCompressDialog(
             Button(
                 onClick = { onConfirm(name.trim(), if (usePassword && password.isNotBlank()) password else null) },
                 enabled = name.isNotBlank() && (!usePassword || password.isNotBlank())
-            ) { Text("Comprimir") }
+            ) { Text(stringResource(R.string.action_compress)) }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -1665,18 +1671,18 @@ fun CxOpenAsDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Abrir como") },
+        title = { Text(stringResource(R.string.action_open_as_title)) },
         text = {
             Column {
                 listOf(
-                    "Texto" to "text/plain",
-                    "Imagen" to "image/*",
-                    "Audio" to "audio/*",
-                    "Vídeo" to "video/*",
-                    "Otro (*/*)" to "*/*"
-                ).forEach { (label, mime) ->
+                    R.string.open_as_text to "text/plain",
+                    R.string.open_as_image to "image/*",
+                    R.string.open_as_audio to "audio/*",
+                    R.string.open_as_video to "video/*",
+                    R.string.open_as_other to "*/*"
+                ).forEach { (labelRes, mime) ->
                     ListItem(
-                        headlineContent = { Text(label) },
+                        headlineContent = { Text(stringResource(labelRes)) },
                         modifier = Modifier.clickable { onDismiss(); onPickMime(mime) }
                     )
                 }
@@ -1684,7 +1690,7 @@ fun CxOpenAsDialog(
         },
         confirmButton = {},
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -1695,7 +1701,7 @@ fun InputNameDialog(
     label: String,
     initialValue: String = "",
     supportingText: String? = null,
-    confirmText: String = "Aceptar",
+    confirmText: String = stringResource(R.string.action_ok),
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1723,7 +1729,7 @@ fun InputNameDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancelar") }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
         }
     )
 }
@@ -1735,6 +1741,7 @@ fun PropertiesBottomSheet(
     onCopied: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
@@ -1759,7 +1766,7 @@ fun PropertiesBottomSheet(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (state.item.isDirectory) "Carpeta" else state.item.mimeType,
+                            text = if (state.item.isDirectory) stringResource(R.string.label_folder) else state.item.mimeType,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1769,21 +1776,22 @@ fun PropertiesBottomSheet(
                 HorizontalDivider()
             }
             item {
-                PropertyCopyRow("Ubicación", state.item.path) {
+                val pathCopiedMsg = stringResource(R.string.props_path_copied)
+                PropertyCopyRow(stringResource(R.string.props_location), state.item.path) {
                     clipboard.setText(AnnotatedString(state.item.path))
-                    onCopied("Ruta copiada")
+                    onCopied(pathCopiedMsg)
                 }
             }
             item {
                 if (state.item.isDirectory && state.isCalculatingSize) {
                     Column {
-                        Text("Tamaño", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                        Text(stringResource(R.string.sort_size), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.height(2.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Calculando… ${FileUtils.formatSize(state.computedSize)} (${state.childFileCount ?: 0} archivos)",
+                                text = stringResource(R.string.props_calculating, FileUtils.formatSize(state.computedSize), state.childFileCount ?: 0),
                                 style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -1791,26 +1799,26 @@ fun PropertiesBottomSheet(
                     }
                 } else {
                     PropertyRow(
-                        "Tamaño",
+                        stringResource(R.string.sort_size),
                         if (state.item.isDirectory) {
-                            "${FileUtils.formatSize(state.computedSize)} (${state.childFileCount ?: 0} archivos)"
+                            stringResource(R.string.props_folder_size, FileUtils.formatSize(state.computedSize), state.childFileCount ?: 0)
                         } else {
-                            "${FileUtils.formatSize(state.computedSize)} (${state.computedSize} bytes)"
+                            stringResource(R.string.props_file_size, FileUtils.formatSize(state.computedSize), state.computedSize)
                         }
                     )
                 }
             }
-            item { PropertyRow("Última modificación", FileUtils.formatDate(state.item.lastModified)) }
+            item { PropertyRow(stringResource(R.string.props_last_modified), FileUtils.formatDate(state.item.lastModified)) }
             item {
                 PropertyRow(
-                    "Permisos",
-                    "${if (state.item.canRead) "Lectura" else "Sin lectura"} · ${if (state.item.canWrite) "Escritura" else "Solo lectura"}"
+                    stringResource(R.string.props_permissions),
+                    "${stringResource(if (state.item.canRead) R.string.props_readable else R.string.props_not_readable)} · ${stringResource(if (state.item.canWrite) R.string.props_writable else R.string.props_readonly)}"
                 )
             }
             state.exif?.let { exif ->
                 item {
                     val details = listOfNotNull(exif.resolution, exif.cameraModel, exif.dateTaken, exif.iso).joinToString(" · ")
-                    if (details.isNotEmpty()) PropertyRow("EXIF", details)
+                    if (details.isNotEmpty()) PropertyRow(stringResource(R.string.viewer_exif), details)
                 }
             }
             if (state.isComputingHash) {
@@ -1818,28 +1826,31 @@ fun PropertiesBottomSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Calculando MD5, SHA-1 y SHA-256...", style = MaterialTheme.typography.bodySmall)
+                        Text(stringResource(R.string.props_calculating_hashes), style = MaterialTheme.typography.bodySmall)
                     }
                 }
             } else {
                 state.md5?.let { hash ->
                     item {
+                        val msg = stringResource(R.string.props_hash_copied, "MD5")
                         PropertyCopyRow("MD5", hash, mono = true) {
-                            clipboard.setText(AnnotatedString(hash)); onCopied("MD5 copiado")
+                            clipboard.setText(AnnotatedString(hash)); onCopied(msg)
                         }
                     }
                 }
                 state.sha1?.let { hash ->
                     item {
+                        val msg = stringResource(R.string.props_hash_copied, "SHA-1")
                         PropertyCopyRow("SHA-1", hash, mono = true) {
-                            clipboard.setText(AnnotatedString(hash)); onCopied("SHA-1 copiado")
+                            clipboard.setText(AnnotatedString(hash)); onCopied(msg)
                         }
                     }
                 }
                 state.sha256?.let { hash ->
                     item {
+                        val msg = stringResource(R.string.props_hash_copied, "SHA-256")
                         PropertyCopyRow("SHA-256", hash, mono = true) {
-                            clipboard.setText(AnnotatedString(hash)); onCopied("SHA-256 copiado")
+                            clipboard.setText(AnnotatedString(hash)); onCopied(msg)
                         }
                     }
                 }
@@ -1868,7 +1879,7 @@ private fun PropertyCopyRow(label: String, value: String, mono: Boolean = false,
             )
         }
         IconButton(onClick = onCopy) {
-            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copiar $label", modifier = Modifier.size(18.dp))
+            Icon(Icons.Rounded.ContentCopy, contentDescription = stringResource(R.string.props_copy_hash, label), modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -1887,7 +1898,8 @@ fun ArchivePreviewDialog(
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    "${state.entries.size} entradas · ${FileUtils.formatSize(state.archiveSizeBytes)}${if (state.isEncrypted) " · Cifrado" else ""}",
+                    stringResource(R.string.archive_entries_summary, state.entries.size, FileUtils.formatSize(state.archiveSizeBytes)) +
+                        if (state.isEncrypted) stringResource(R.string.archive_encrypted_tag) else "",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1896,7 +1908,7 @@ fun ArchivePreviewDialog(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it },
-                        label = { Text("Contraseña del archivo") },
+                        label = { Text(stringResource(R.string.archive_password_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1936,12 +1948,12 @@ fun ArchivePreviewDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onExtract(true, password.ifBlank { null }) }) { Text("Extraer") }
+            Button(onClick = { onExtract(true, password.ifBlank { null }) }) { Text(stringResource(R.string.action_extract)) }
         },
         dismissButton = {
             Row {
-                TextButton(onClick = { onExtract(false, password.ifBlank { null }) }) { Text("Aquí") }
-                TextButton(onClick = onDismiss) { Text("Cerrar") }
+                TextButton(onClick = { onExtract(false, password.ifBlank { null }) }) { Text(stringResource(R.string.action_here)) }
+                TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_close)) }
             }
         }
     )

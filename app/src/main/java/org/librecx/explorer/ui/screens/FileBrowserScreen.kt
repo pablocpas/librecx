@@ -73,11 +73,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.BatchRenameSpec
 import org.librecx.explorer.data.model.ClipboardState
@@ -182,6 +185,7 @@ fun FileBrowserScreen(
 ) {
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
 
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCreateFabMenu by remember { mutableStateOf(false) }
@@ -203,12 +207,13 @@ fun FileBrowserScreen(
     val showMediaFolderGroups = isLibraryRoot && libraryGroupedByFolder && !isSearchActive
     val selectionMode = selectedPaths.isNotEmpty()
 
+    val storageLabel = stringResource(R.string.label_storage)
     val title = when (destination) {
-        is ScreenDestination.LocalBrowser -> File(destination.path).name.ifBlank { "Almacenamiento" }
-        is ScreenDestination.LibraryCategoryView -> destination.folderTitle ?: destination.category.title
+        is ScreenDestination.LocalBrowser -> File(destination.path).name.ifBlank { storageLabel }
+        is ScreenDestination.LibraryCategoryView -> destination.folderTitle ?: stringResource(destination.category.titleRes)
         is ScreenDestination.SafBrowser -> destination.title
         is ScreenDestination.RemoteBrowser -> destination.location.name
-        else -> "Explorador"
+        else -> stringResource(R.string.browser_explorer)
     }
 
     val filteredItems = remember(items, searchQuery, searchFilter, isRecursiveSearch) {
@@ -260,15 +265,15 @@ fun FileBrowserScreen(
                     title = { Text("${selectedPaths.size} / ${filteredItems.size}") },
                     navigationIcon = {
                         IconButton(onClick = onClearSelection) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancelar selección")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel_selection))
                         }
                     },
                     actions = {
                         IconButton(onClick = onSelectAll) {
-                            Icon(Icons.Rounded.SelectAll, contentDescription = "Seleccionar todo")
+                            Icon(Icons.Rounded.SelectAll, contentDescription = stringResource(R.string.action_select_all))
                         }
                         IconButton(onClick = onSelectRange) {
-                            Icon(Icons.Rounded.LinearScale, contentDescription = "Seleccionar rango")
+                            Icon(Icons.Rounded.LinearScale, contentDescription = stringResource(R.string.action_select_range))
                         }
                     }
                 )
@@ -278,7 +283,11 @@ fun FileBrowserScreen(
                         Column {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = if (showMediaFolderGroups) "${mediaFolderGroups.size} carpetas" else "${filteredItems.size} elementos",
+                                text = if (showMediaFolderGroups) {
+                                    stringResource(R.string.browser_folders_count, mediaFolderGroups.size)
+                                } else {
+                                    stringResource(R.string.browser_items_count, filteredItems.size)
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -286,62 +295,68 @@ fun FileBrowserScreen(
                     },
                     navigationIcon = {
                         IconButton(onClick = onNavigateBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                         }
                     },
                     actions = {
                         if (openLocations.size > 1) {
                             IconButton(onClick = { showOpenLocationsSheet = true }) {
-                                Icon(Icons.Rounded.Layers, contentDescription = "Carpetas abiertas")
+                                Icon(Icons.Rounded.Layers, contentDescription = stringResource(R.string.browser_open_folders))
                             }
                         }
                         IconButton(onClick = { onSetSearchActive(!isSearchActive) }) {
-                            Icon(Icons.Rounded.Search, contentDescription = "Buscar")
+                            Icon(Icons.Rounded.Search, contentDescription = stringResource(R.string.action_search))
                         }
                         IconButton(onClick = { showViewSortSheet = true }) {
-                            Icon(Icons.Rounded.Tune, contentDescription = "Vista y ordenación")
+                            Icon(Icons.Rounded.Tune, contentDescription = stringResource(R.string.browser_view_and_sort))
                         }
                         Box {
                             IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "Más")
+                                Icon(Icons.Rounded.MoreVert, contentDescription = stringResource(R.string.action_more))
                             }
                             DropdownMenu(expanded = showOverflowMenu, onDismissRequest = { showOverflowMenu = false }) {
                                 if (isLocal || isRemote) {
                                     DropdownMenuItem(
-                                        text = { Text("Nueva carpeta") },
+                                        text = { Text(stringResource(R.string.browser_new_folder)) },
                                         leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
                                         onClick = { showOverflowMenu = false; showNewFolderDialog = true }
                                     )
                                 }
                                 if (isLocal) {
                                     DropdownMenuItem(
-                                        text = { Text("Nuevo archivo") },
+                                        text = { Text(stringResource(R.string.browser_new_file)) },
                                         leadingIcon = { Icon(Icons.AutoMirrored.Rounded.NoteAdd, null) },
                                         onClick = { showOverflowMenu = false; showNewFileDialog = true }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text(if (isBookmarked) "Quitar de favoritos" else "Añadir a favoritos") },
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (isBookmarked) R.string.browser_remove_bookmark else R.string.browser_add_bookmark
+                                                )
+                                            )
+                                        },
                                         leadingIcon = { Icon(if (isBookmarked) Icons.Rounded.BookmarkRemove else Icons.Rounded.BookmarkAdd, null) },
                                         onClick = { showOverflowMenu = false; onToggleBookmarkCurrent() }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Analizar esta carpeta") },
+                                        text = { Text(stringResource(R.string.browser_analyze_folder)) },
                                         leadingIcon = { Icon(Icons.Rounded.Analytics, null) },
                                         onClick = { showOverflowMenu = false; onAnalyzeCurrentFolder(destination.path) }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Propiedades de carpeta") },
+                                        text = { Text(stringResource(R.string.browser_folder_properties)) },
                                         leadingIcon = { Icon(Icons.Rounded.Info, null) },
                                         onClick = { showOverflowMenu = false; onCurrentFolderProperties() }
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("Actualizar") },
+                                    text = { Text(stringResource(R.string.action_refresh)) },
                                     leadingIcon = { Icon(Icons.Rounded.Refresh, null) },
                                     onClick = { showOverflowMenu = false; onRefresh() }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Ajustes") },
+                                    text = { Text(stringResource(R.string.action_settings)) },
                                     leadingIcon = { Icon(Icons.Rounded.Settings, null) },
                                     onClick = { showOverflowMenu = false; onOpenSettings() }
                                 )
@@ -362,6 +377,7 @@ fun FileBrowserScreen(
                         onCancel = onCancelClipboard
                     )
                 }
+                val renameRemoteSingleMsg = stringResource(R.string.browser_rename_remote_single_only)
                 SelectionActionBottomBar(
                     visible = selectionMode,
                     isRemote = isRemote,
@@ -369,7 +385,7 @@ fun FileBrowserScreen(
                     onMove = onMove,
                     onRename = {
                         when {
-                            isRemote && selectedPaths.size > 1 -> onCopiedMessage("Selecciona 1 elemento para renombrar en red")
+                            isRemote && selectedPaths.size > 1 -> onCopiedMessage(renameRemoteSingleMsg)
                             selectedPaths.size > 1 -> showBatchRenameDialog = true
                             else -> showSingleRenameDialog = true
                         }
@@ -395,16 +411,16 @@ fun FileBrowserScreen(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = "Nuevo")
+                        Icon(Icons.Rounded.Add, contentDescription = stringResource(R.string.action_new))
                     }
                     DropdownMenu(expanded = showCreateFabMenu, onDismissRequest = { showCreateFabMenu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Nueva carpeta") },
+                            text = { Text(stringResource(R.string.browser_new_folder)) },
                             leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, null) },
                             onClick = { showCreateFabMenu = false; showNewFolderDialog = true }
                         )
                         DropdownMenuItem(
-                            text = { Text("Nuevo archivo") },
+                            text = { Text(stringResource(R.string.browser_new_file)) },
                             leadingIcon = { Icon(Icons.AutoMirrored.Rounded.NoteAdd, null) },
                             onClick = { showCreateFabMenu = false; showNewFileDialog = true }
                         )
@@ -423,7 +439,7 @@ fun FileBrowserScreen(
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { onUpdateSearch(it, isRecursiveSearch, searchFilter) },
-                        placeholder = { Text("Buscar archivos...") },
+                        placeholder = { Text(stringResource(R.string.browser_search_hint)) },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Rounded.Search, null) },
                         trailingIcon = {
@@ -431,12 +447,12 @@ fun FileBrowserScreen(
                                 IconButton(onClick = { showSearchFilterSheet = true }) {
                                     Icon(
                                         Icons.Rounded.FilterList,
-                                        contentDescription = "Filtros",
+                                        contentDescription = stringResource(R.string.browser_filters),
                                         tint = if (searchFilter.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 IconButton(onClick = { onSetSearchActive(false) }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar búsqueda")
+                                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_close_search))
                                 }
                             }
                         },
@@ -448,13 +464,19 @@ fun FileBrowserScreen(
                             FilterChip(
                                 selected = isRecursiveSearch,
                                 onClick = { onUpdateSearch(searchQuery, !isRecursiveSearch, searchFilter) },
-                                label = { Text("Todas las subcarpetas") }
+                                label = { Text(stringResource(R.string.browser_all_subfolders)) }
                             )
                         }
                         FilterChip(
                             selected = searchFilter.isActive,
                             onClick = { showSearchFilterSheet = true },
-                            label = { Text(if (searchFilter.isActive) "Filtros activos" else "Filtrar") }
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (searchFilter.isActive) R.string.browser_filters_active else R.string.browser_filter
+                                    )
+                                )
+                            }
                         )
                     }
                 }
@@ -468,12 +490,12 @@ fun FileBrowserScreen(
                     FilterChip(
                         selected = libraryGroupedByFolder,
                         onClick = { onToggleLibraryGrouping(true) },
-                        label = { Text("Por carpetas (${mediaFolderGroups.size})") }
+                        label = { Text(stringResource(R.string.browser_by_folders, mediaFolderGroups.size)) }
                     )
                     FilterChip(
                         selected = !libraryGroupedByFolder,
                         onClick = { onToggleLibraryGrouping(false) },
-                        label = { Text("Todos (${items.size})") }
+                        label = { Text(stringResource(R.string.browser_all_count, items.size)) }
                     )
                 }
             }
@@ -537,7 +559,7 @@ fun FileBrowserScreen(
                                 Button(onClick = onRefresh) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Reintentar")
+                                    Text(stringResource(R.string.action_retry))
                                 }
                             }
                         }
@@ -545,7 +567,7 @@ fun FileBrowserScreen(
                 }
                 showMediaFolderGroups -> {
                     if (mediaFolderGroups.isEmpty()) {
-                        EmptyFolderView("No se encontraron archivos en esta categoría")
+                        EmptyFolderView(stringResource(R.string.browser_no_files_category))
                     } else {
                         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(mediaFolderGroups, key = { it.folderPath }) { group ->
@@ -555,7 +577,11 @@ fun FileBrowserScreen(
                     }
                 }
                 filteredItems.isEmpty() -> {
-                    EmptyFolderView(if (searchQuery.isNotBlank() || searchFilter.isActive) "Sin resultados" else "Carpeta vacía")
+                    EmptyFolderView(
+                        stringResource(
+                            if (searchQuery.isNotBlank() || searchFilter.isActive) R.string.browser_no_results else R.string.browser_empty_folder
+                        )
+                    )
                 }
                 settings.viewMode == ViewMode.GRID -> {
                     LazyVerticalGrid(
@@ -645,6 +671,7 @@ fun FileBrowserScreen(
         )
     }
 
+    val pathCopiedClipboardMsg = stringResource(R.string.browser_path_copied)
     if (showSelectionMoreSheet) {
         CxSelectionMoreBottomSheet(
             selectedItems = selectedFileItems,
@@ -664,7 +691,7 @@ fun FileBrowserScreen(
             onBookmarkFolder = onBookmarkFolder,
             onCopyPath = { path ->
                 clipboardManager.setText(AnnotatedString(path))
-                onCopiedMessage("Ruta copiada al portapapeles")
+                onCopiedMessage(pathCopiedClipboardMsg)
             },
             onProperties = onFileProperties,
             onDismiss = { showSelectionMoreSheet = false }
@@ -681,9 +708,9 @@ fun FileBrowserScreen(
 
     if (showNewFolderDialog) {
         InputNameDialog(
-            title = "Nueva carpeta",
-            label = "Nombre de la carpeta",
-            confirmText = "Crear",
+            title = stringResource(R.string.browser_new_folder),
+            label = stringResource(R.string.browser_folder_name_hint),
+            confirmText = stringResource(R.string.action_create),
             onConfirm = { onCreateFolder(it); showNewFolderDialog = false },
             onDismiss = { showNewFolderDialog = false }
         )
@@ -691,10 +718,10 @@ fun FileBrowserScreen(
 
     if (showNewFileDialog) {
         InputNameDialog(
-            title = "Nuevo archivo",
-            label = "Nombre (ej. notas.txt)",
-            initialValue = "notas.txt",
-            confirmText = "Crear",
+            title = stringResource(R.string.browser_new_file),
+            label = stringResource(R.string.browser_file_name_hint),
+            initialValue = "notes.txt",
+            confirmText = stringResource(R.string.action_create),
             onConfirm = { onCreateFile(it); showNewFileDialog = false },
             onDismiss = { showNewFileDialog = false }
         )
@@ -702,10 +729,10 @@ fun FileBrowserScreen(
 
     if (showSingleRenameDialog) {
         InputNameDialog(
-            title = "Renombrar",
-            label = "Nuevo nombre",
+            title = stringResource(R.string.action_rename),
+            label = stringResource(R.string.browser_new_name_hint),
             initialValue = selectedFileItems.firstOrNull()?.name.orEmpty(),
-            confirmText = "Renombrar",
+            confirmText = stringResource(R.string.action_rename),
             onConfirm = { onRenameSingle(it); showSingleRenameDialog = false },
             onDismiss = { showSingleRenameDialog = false }
         )
@@ -720,7 +747,7 @@ fun FileBrowserScreen(
     }
 
     if (showCompressDialog) {
-        val defaultZip = selectedFileItems.firstOrNull()?.name?.substringBeforeLast('.') ?: "archivo"
+        val defaultZip = selectedFileItems.firstOrNull()?.name?.substringBeforeLast('.') ?: "archive"
         CxCompressDialog(
             initialName = "$defaultZip.zip",
             onConfirm = { name, pass -> onCompress(name, pass); showCompressDialog = false },
@@ -732,13 +759,13 @@ fun FileBrowserScreen(
         val totalSize = selectedFileItems.sumOf { it.size }
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            title = { Text("Eliminar ${selectedPaths.size} elemento(s)") },
+            title = { Text(stringResource(R.string.browser_delete_title, selectedPaths.size)) },
             text = {
                 Text(
                     if (isRemote || !settings.useRecycleBin) {
-                        "Se eliminarán permanentemente ${selectedPaths.size} elemento(s) (${FileUtils.formatSize(totalSize)})."
+                        stringResource(R.string.browser_delete_permanent_msg, selectedPaths.size, FileUtils.formatSize(totalSize))
                     } else {
-                        "Mover ${selectedPaths.size} elemento(s) (${FileUtils.formatSize(totalSize)}) a la papelera de LibreCX."
+                        stringResource(R.string.browser_delete_trash_msg, selectedPaths.size, FileUtils.formatSize(totalSize))
                     }
                 )
             },
@@ -747,17 +774,21 @@ fun FileBrowserScreen(
                     showDeleteConfirm = false
                     onDelete(isRemote || !settings.useRecycleBin)
                 }) {
-                    Text(if (isRemote || !settings.useRecycleBin) "Eliminar" else "A la papelera")
+                    Text(
+                        stringResource(
+                            if (isRemote || !settings.useRecycleBin) R.string.action_delete else R.string.browser_move_to_trash
+                        )
+                    )
                 }
             },
             dismissButton = {
                 Row {
                     if (!isRemote && settings.useRecycleBin) {
                         TextButton(onClick = { showDeleteConfirm = false; onDelete(true) }) {
-                            Text("Borrar definitivo")
+                            Text(stringResource(R.string.action_delete_permanently))
                         }
                     }
-                    TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancelar") }
+                    TextButton(onClick = { showDeleteConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
                 }
             }
         )
@@ -809,7 +840,7 @@ private fun MediaFolderGroupRow(group: MediaFolderGroup, onClick: () -> Unit) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(group.folderName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${group.items.size} archivos · ${FileUtils.formatSize(group.totalBytes)}",
+                    stringResource(R.string.browser_group_files_info, group.items.size, FileUtils.formatSize(group.totalBytes)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

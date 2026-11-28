@@ -43,9 +43,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.SystemTrashItem
 import org.librecx.explorer.data.model.TrashEntry
 import org.librecx.explorer.data.repository.FileUtils
@@ -99,9 +101,9 @@ fun RecycleBinScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text("Papelera")
+                        Text(stringResource(R.string.local_recycle_bin))
                         Text(
-                            "$activeCount elementos · ${FileUtils.formatSize(activeBytes)}",
+                            stringResource(R.string.trash_summary, activeCount, FileUtils.formatSize(activeBytes)),
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -109,14 +111,14 @@ fun RecycleBinScreen(
                 },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Volver")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = stringResource(R.string.action_back))
                     }
                 },
                 actions = {
                     if (selectedTab == 0 && items.isNotEmpty()) {
-                        TextButton(onClick = { showEmptyConfirm = true }) { Text("Vaciar") }
+                        TextButton(onClick = { showEmptyConfirm = true }) { Text(stringResource(R.string.action_empty)) }
                     } else if (selectedTab == 1 && systemTrashItems.isNotEmpty()) {
-                        TextButton(onClick = { launchSystemDelete(systemTrashItems) }) { Text("Vaciar") }
+                        TextButton(onClick = { launchSystemDelete(systemTrashItems) }) { Text(stringResource(R.string.action_empty)) }
                     }
                 }
             )
@@ -128,7 +130,7 @@ fun RecycleBinScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
-                        text = { Text("LibreCX (${items.size})") }
+                        text = { Text(stringResource(R.string.trash_tab_librecx, items.size)) }
                     )
                     Tab(
                         selected = selectedTab == 1,
@@ -136,7 +138,7 @@ fun RecycleBinScreen(
                             selectedTab = 1
                             onRefreshSystemTrash()
                         },
-                        text = { Text("Sistema (${systemTrashItems.size})") }
+                        text = { Text(stringResource(R.string.trash_tab_system, systemTrashItems.size)) }
                     )
                 }
             }
@@ -144,8 +146,8 @@ fun RecycleBinScreen(
             if (selectedTab == 0) {
                 if (items.isEmpty()) {
                     EmptyTrashPlaceholder(
-                        title = "La papelera está vacía",
-                        subtitle = "Los archivos eliminados en LibreCX se guardan aquí temporalmente."
+                        title = stringResource(R.string.trash_empty_title),
+                        subtitle = stringResource(R.string.trash_empty_desc)
                     )
                 } else {
                     LazyColumn(
@@ -182,10 +184,10 @@ fun RecycleBinScreen(
                                         )
                                     }
                                     IconButton(onClick = { onRestore(entry) }) {
-                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = "Restaurar", tint = MaterialTheme.colorScheme.primary)
+                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore), tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(onClick = { onDeletePermanently(entry) }) {
-                                        Icon(Icons.Rounded.DeleteForever, contentDescription = "Borrar definitivo", tint = MaterialTheme.colorScheme.error)
+                                        Icon(Icons.Rounded.DeleteForever, contentDescription = stringResource(R.string.action_delete_permanently), tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -195,8 +197,8 @@ fun RecycleBinScreen(
             } else {
                 if (systemTrashItems.isEmpty()) {
                     EmptyTrashPlaceholder(
-                        title = "Papelera del sistema vacía",
-                        subtitle = "Aquí aparecen fotos, vídeos y archivos enviados a la papelera de Android por otras apps."
+                        title = stringResource(R.string.trash_system_empty_title),
+                        subtitle = stringResource(R.string.trash_system_empty_desc)
                     )
                 } else {
                     LazyColumn(
@@ -221,23 +223,22 @@ fun RecycleBinScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(sysItem.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        val expiresSuffix = if (sysItem.dateExpiresMillis > 0L) {
+                                            stringResource(R.string.trash_expires, FileUtils.formatDate(sysItem.dateExpiresMillis))
+                                        } else {
+                                            ""
+                                        }
                                         Text(
-                                            text = buildString {
-                                                append(FileUtils.formatSize(sysItem.sizeBytes))
-                                                if (sysItem.dateExpiresMillis > 0L) {
-                                                    append(" · Expira: ")
-                                                    append(FileUtils.formatDate(sysItem.dateExpiresMillis))
-                                                }
-                                            },
+                                            text = FileUtils.formatSize(sysItem.sizeBytes) + expiresSuffix,
                                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                     }
                                     IconButton(onClick = { launchSystemRestore(listOf(sysItem)) }) {
-                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = "Restaurar", tint = MaterialTheme.colorScheme.primary)
+                                        Icon(Icons.Rounded.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore), tint = MaterialTheme.colorScheme.primary)
                                     }
                                     IconButton(onClick = { launchSystemDelete(listOf(sysItem)) }) {
-                                        Icon(Icons.Rounded.DeleteForever, contentDescription = "Borrar definitivo", tint = MaterialTheme.colorScheme.error)
+                                        Icon(Icons.Rounded.DeleteForever, contentDescription = stringResource(R.string.action_delete_permanently), tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
                             }
@@ -251,13 +252,13 @@ fun RecycleBinScreen(
     if (showEmptyConfirm) {
         AlertDialog(
             onDismissRequest = { showEmptyConfirm = false },
-            title = { Text("Vaciar papelera") },
-            text = { Text("Se eliminarán permanentemente ${items.size} elementos (${FileUtils.formatSize(totalBytes)}).") },
+            title = { Text(stringResource(R.string.trash_empty_dialog_title)) },
+            text = { Text(stringResource(R.string.trash_empty_dialog_msg, items.size, FileUtils.formatSize(totalBytes))) },
             confirmButton = {
-                Button(onClick = { showEmptyConfirm = false; onEmptyTrash() }) { Text("Vaciar") }
+                Button(onClick = { showEmptyConfirm = false; onEmptyTrash() }) { Text(stringResource(R.string.action_empty)) }
             },
             dismissButton = {
-                TextButton(onClick = { showEmptyConfirm = false }) { Text("Cancelar") }
+                TextButton(onClick = { showEmptyConfirm = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }

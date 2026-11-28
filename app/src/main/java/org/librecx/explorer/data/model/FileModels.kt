@@ -1,58 +1,65 @@
 package org.librecx.explorer.data.model
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
+import org.librecx.explorer.R
 
-enum class MainTab(val title: String) {
-    LOCAL("Local"),
-    LIBRARY("Biblioteca"),
-    NETWORK("Red")
+enum class MainTab(val title: String, @StringRes val titleRes: Int) {
+    LOCAL("Local", R.string.tab_local),
+    LIBRARY("Library", R.string.tab_library),
+    NETWORK("Network", R.string.tab_network)
 }
 
-enum class SortField(val label: String) {
-    NAME("Nombre"),
-    DATE("Fecha"),
-    SIZE("Tamaño"),
-    TYPE("Tipo")
+enum class SortField(val label: String, @StringRes val labelRes: Int) {
+    NAME("Name", R.string.sort_name),
+    DATE("Date", R.string.sort_date),
+    SIZE("Size", R.string.sort_size),
+    TYPE("Type", R.string.sort_type)
 }
 
-enum class SortOrder(val label: String) {
-    ASCENDING("Ascendente"),
-    DESCENDING("Descendente")
+enum class SortOrder(val label: String, @StringRes val labelRes: Int) {
+    ASCENDING("Ascending", R.string.sort_ascending),
+    DESCENDING("Descending", R.string.sort_descending)
 }
 
-enum class ViewMode(val label: String) {
-    LIST("Lista"),
-    COMPACT_LIST("Compacta"),
-    GRID("Cuadrícula")
+enum class ViewMode(val label: String, @StringRes val labelRes: Int) {
+    LIST("List", R.string.view_list),
+    COMPACT_LIST("Compact", R.string.view_compact),
+    GRID("Grid", R.string.view_grid)
 }
 
-enum class ThemeMode(val label: String) {
-    SYSTEM("Sistema"),
-    LIGHT("Claro"),
-    DARK("Oscuro")
+enum class ThemeMode(val label: String, @StringRes val labelRes: Int) {
+    SYSTEM("System", R.string.theme_system),
+    LIGHT("Light", R.string.theme_light),
+    DARK("Dark", R.string.theme_dark)
 }
 
-enum class FileCategory(val label: String) {
-    IMAGE("Imágenes"),
-    VIDEO("Vídeos"),
-    AUDIO("Audio"),
-    DOCUMENT("Documentos"),
-    ARCHIVE("Comprimidos"),
-    APK("APKs"),
-    CODE("Código y texto"),
-    FOLDER("Carpeta"),
-    OTHER("Otros")
+enum class FileCategory(val label: String, @StringRes val labelRes: Int) {
+    IMAGE("Images", R.string.cat_images),
+    VIDEO("Videos", R.string.cat_videos),
+    AUDIO("Audio", R.string.cat_audio),
+    DOCUMENT("Documents", R.string.cat_documents),
+    ARCHIVE("Archives", R.string.cat_archives),
+    APK("APKs", R.string.cat_apks),
+    CODE("Code & text", R.string.cat_code),
+    FOLDER("Folder", R.string.label_folder),
+    OTHER("Other", R.string.cat_other)
 }
 
-enum class LibraryCategory(val title: String, val subtitle: String) {
-    IMAGES("Imágenes", "Fotos y capturas"),
-    AUDIO("Audio", "Música y grabaciones"),
-    VIDEOS("Vídeos", "Clips y películas"),
-    DOCUMENTS("Documentos", "PDF, Office y texto"),
-    NEW_FILES("Archivos nuevos", "Últimos 7 días"),
-    APKS("APKs", "Instaladores"),
-    ARCHIVES("Comprimidos", "ZIP, 7Z, TAR, GZ")
+enum class LibraryCategory(
+    val title: String,
+    val subtitle: String,
+    @StringRes val titleRes: Int,
+    @StringRes val subtitleRes: Int
+) {
+    IMAGES("Images", "Photos & screenshots", R.string.cat_images, R.string.lib_images_sub),
+    AUDIO("Audio", "Music & recordings", R.string.cat_audio, R.string.lib_audio_sub),
+    VIDEOS("Videos", "Clips & movies", R.string.cat_videos, R.string.lib_videos_sub),
+    DOCUMENTS("Documents", "PDF, Office & text", R.string.cat_documents, R.string.lib_documents_sub),
+    NEW_FILES("New files", "Last 7 days", R.string.lib_new_files, R.string.lib_new_files_sub),
+    APKS("APKs", "Installers", R.string.cat_apks, R.string.lib_apks_sub),
+    ARCHIVES("Archives", "ZIP, 7Z, TAR, GZ", R.string.cat_archives, R.string.lib_archives_sub)
 }
 
 enum class ClipboardOperation {
@@ -68,20 +75,20 @@ enum class ConflictAction {
     CANCEL
 }
 
-enum class SearchDateFilter(val label: String) {
-    ANY("Cualquier fecha"),
-    TODAY("Hoy"),
-    LAST_7_DAYS("Últimos 7 días"),
-    LAST_30_DAYS("Últimos 30 días"),
-    THIS_YEAR("Este año")
+enum class SearchDateFilter(val label: String, @StringRes val labelRes: Int) {
+    ANY("Any date", R.string.date_any),
+    TODAY("Today", R.string.date_today),
+    LAST_7_DAYS("Last 7 days", R.string.date_last_7_days),
+    LAST_30_DAYS("Last 30 days", R.string.date_last_30_days),
+    THIS_YEAR("This year", R.string.date_this_year)
 }
 
-enum class SearchSizeFilter(val label: String) {
-    ANY("Cualquier tamaño"),
-    UNDER_1MB("< 1 MB"),
-    BETWEEN_1_10MB("1 MB – 10 MB"),
-    BETWEEN_10_100MB("10 MB – 100 MB"),
-    OVER_100MB("> 100 MB")
+enum class SearchSizeFilter(val label: String, @StringRes val labelRes: Int) {
+    ANY("Any size", R.string.size_any),
+    UNDER_1MB("< 1 MB", R.string.size_under_1mb),
+    BETWEEN_1_10MB("1 MB – 10 MB", R.string.size_1_10mb),
+    BETWEEN_10_100MB("10 MB – 100 MB", R.string.size_10_100mb),
+    OVER_100MB("> 100 MB", R.string.size_over_100mb)
 }
 
 data class SearchFilter(
@@ -240,13 +247,13 @@ data class TrashEntry(
 )
 
 @Serializable
-enum class NetworkProtocol(val label: String, val defaultPort: Int) {
-    SMB("Red local (SMB)", 445),
-    FTP("FTP", 21),
-    FTPS("FTPS (TLS)", 21),
-    SFTP("SFTP (SSH)", 22),
-    WEBDAV("WebDAV", 443),
-    SAF_CLOUD("Nube / SAF", 0)
+enum class NetworkProtocol(val label: String, val defaultPort: Int, @StringRes val labelRes: Int) {
+    SMB("Local network (SMB)", 445, R.string.proto_smb),
+    FTP("FTP", 21, R.string.proto_ftp),
+    FTPS("FTPS (TLS)", 21, R.string.proto_ftps),
+    SFTP("SFTP (SSH)", 22, R.string.proto_sftp),
+    WEBDAV("WebDAV", 443, R.string.proto_webdav),
+    SAF_CLOUD("Cloud / SAF", 0, R.string.proto_saf_cloud)
 }
 
 @Immutable
@@ -354,9 +361,9 @@ data class AppSettings(
     val ftpReadOnly: Boolean = false
 )
 
-enum class NetworkServerMode(val label: String) {
-    FTP("FTP"),
-    HTTP("Web (HTTP)")
+enum class NetworkServerMode(val label: String, @StringRes val labelRes: Int) {
+    FTP("FTP", R.string.server_mode_ftp),
+    HTTP("Web (HTTP)", R.string.server_mode_http)
 }
 
 data class FtpServerState(

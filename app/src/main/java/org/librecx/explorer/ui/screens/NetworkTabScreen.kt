@@ -68,6 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import org.librecx.explorer.R
 import org.librecx.explorer.data.model.DiscoveredHost
 import org.librecx.explorer.data.model.FtpServerState
 import org.librecx.explorer.data.model.NetworkLocation
@@ -119,9 +121,9 @@ fun NetworkTabScreen(
     ) {
         item(key = "access_from_network") {
             CxDashboardTile(
-                title = "Acceso PC",
-                subtitle = if (ftpState.isRunning) "Activo" else "Servidor FTP",
-                badge = if (ftpState.isRunning) "ON" else null,
+                title = stringResource(R.string.net_access_pc),
+                subtitle = stringResource(if (ftpState.isRunning) R.string.action_active else R.string.net_ftp_server),
+                badge = if (ftpState.isRunning) stringResource(R.string.net_on_badge) else null,
                 iconContent = { CxIcons.AccessPcIcon() },
                 onClick = onOpenAccessFromNetwork
             )
@@ -129,8 +131,8 @@ fun NetworkTabScreen(
 
         item(key = "new_location") {
             CxDashboardTile(
-                title = "Nueva ubicación",
-                subtitle = "LAN · Nube",
+                title = stringResource(R.string.net_new_location),
+                subtitle = stringResource(R.string.net_lan_cloud),
                 iconContent = { CxIcons.AddLocationIcon() },
                 onClick = { showNewLocationSheet = true }
             )
@@ -139,7 +141,7 @@ fun NetworkTabScreen(
         items(locations, key = { it.id }) { loc ->
             CxDashboardTile(
                 title = loc.name,
-                subtitle = if (loc.protocol == NetworkProtocol.SAF_CLOUD) "Nube / SAF" else loc.protocol.label,
+                subtitle = stringResource(loc.protocol.labelRes),
                 iconContent = { CxIcons.NetworkProtocolIcon(loc.protocol) },
                 onClick = { onOpenLocation(loc) },
                 onLongClick = { contextMenuLocation = loc }
@@ -153,13 +155,13 @@ fun NetworkTabScreen(
                 Text(loc.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
                 HorizontalDivider()
                 ListItem(
-                    headlineContent = { Text("Abrir") },
+                    headlineContent = { Text(stringResource(R.string.action_open)) },
                     leadingContent = { Icon(Icons.Rounded.FolderOpen, null) },
                     modifier = Modifier.clickable { contextMenuLocation = null; onOpenLocation(loc) }
                 )
                 if (loc.protocol != NetworkProtocol.SAF_CLOUD) {
                     ListItem(
-                        headlineContent = { Text("Editar conexión") },
+                        headlineContent = { Text(stringResource(R.string.net_edit_connection)) },
                         leadingContent = { Icon(Icons.Rounded.Edit, null) },
                         modifier = Modifier.clickable {
                             editingLocation = loc
@@ -169,7 +171,7 @@ fun NetworkTabScreen(
                     )
                 }
                 ListItem(
-                    headlineContent = { Text("Eliminar ubicación", color = MaterialTheme.colorScheme.error) },
+                    headlineContent = { Text(stringResource(R.string.net_delete_location), color = MaterialTheme.colorScheme.error) },
                     leadingContent = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clickable { contextMenuLocation = null; onDeleteLocation(loc.id) }
                 )
@@ -226,11 +228,15 @@ private fun NewLocationPickerSheet(
     onDismiss: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val tabs = listOf("Local (LAN)", "Remoto", "Nube")
+    val tabs = listOf(
+        stringResource(R.string.net_tab_lan),
+        stringResource(R.string.net_tab_remote),
+        stringResource(R.string.net_tab_cloud)
+    )
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-            Text("Nueva ubicación", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            Text(stringResource(R.string.net_new_location), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 tabs.forEachIndexed { idx, label ->
                     Tab(selected = selectedTab == idx, onClick = { selectedTab = idx }, text = { Text(label) })
@@ -249,19 +255,19 @@ private fun NewLocationPickerSheet(
                                 if (isScanningLan) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Escaneando...")
+                                    Text(stringResource(R.string.net_scanning))
                                 } else {
                                     Icon(Icons.Rounded.Radar, null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Escanear Wi-Fi")
+                                    Text(stringResource(R.string.net_scan_wifi))
                                 }
                             }
-                            OutlinedButton(onClick = { onPickRemoteProtocol(NetworkProtocol.SMB, "") }) { Text("SMB manual") }
+                            OutlinedButton(onClick = { onPickRemoteProtocol(NetworkProtocol.SMB, "") }) { Text(stringResource(R.string.net_smb_manual)) }
                         }
 
                         if (discoveredHosts.isEmpty() && !isScanningLan) {
                             Text(
-                                text = "Descubre PCs Windows/Linux/macOS, NAS (SMB), FTP, SFTP y WebDAV en tu red Wi-Fi.",
+                                text = stringResource(R.string.net_lan_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -286,7 +292,7 @@ private fun NewLocationPickerSheet(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(host.hostName, style = MaterialTheme.typography.titleSmall)
                                             Text(
-                                                "${host.ipAddress} · Puertos ${host.openPorts.joinToString()}",
+                                                stringResource(R.string.net_host_ports, host.ipAddress, host.openPorts.joinToString()),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -301,16 +307,16 @@ private fun NewLocationPickerSheet(
                 1 -> {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         listOf(
-                            Triple(NetworkProtocol.SMB, "SMB (Red local / NAS)", "Carpetas compartidas Windows, macOS, Samba, Synology"),
-                            Triple(NetworkProtocol.SFTP, "SFTP (SSH)", "Transferencia segura con contraseña o clave privada"),
-                            Triple(NetworkProtocol.FTP, "FTP", "Servidores FTP estándar"),
-                            Triple(NetworkProtocol.FTPS, "FTPS (TLS)", "FTP cifrado explícito o implícito"),
-                            Triple(NetworkProtocol.WEBDAV, "WebDAV", "Nextcloud, OwnCloud y servidores NAS HTTP/HTTPS")
-                        ).forEach { (proto, title, desc) ->
+                            NetworkProtocol.SMB to R.string.net_smb_desc,
+                            NetworkProtocol.SFTP to R.string.net_sftp_desc,
+                            NetworkProtocol.FTP to R.string.net_ftp_desc,
+                            NetworkProtocol.FTPS to R.string.net_ftps_desc,
+                            NetworkProtocol.WEBDAV to R.string.net_webdav_desc
+                        ).forEach { (proto, descRes) ->
                             val (icon, color) = protocolVisuals(proto)
                             ListItem(
-                                headlineContent = { Text(title) },
-                                supportingContent = { Text(desc) },
+                                headlineContent = { Text(stringResource(proto.labelRes)) },
+                                supportingContent = { Text(stringResource(descRes)) },
                                 leadingContent = { Icon(icon, null, tint = color) },
                                 modifier = Modifier.clickable { onPickRemoteProtocol(proto, "") }
                             )
@@ -324,17 +330,17 @@ private fun NewLocationPickerSheet(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Conecta Google Drive, OneDrive, Nextcloud, Dropbox o Box de forma nativa y privada mediante Android SAF, o Nextcloud vía WebDAV.",
+                            text = stringResource(R.string.net_cloud_desc),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(onClick = onPickSafCloud, modifier = Modifier.fillMaxWidth()) {
                             Icon(Icons.Rounded.Cloud, null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Montar nube / almacenamiento (SAF)")
+                            Text(stringResource(R.string.net_mount_cloud_saf))
                         }
                         OutlinedButton(onClick = { onPickRemoteProtocol(NetworkProtocol.WEBDAV, "") }, modifier = Modifier.fillMaxWidth()) {
-                            Text("Conectar Nextcloud / OwnCloud (WebDAV)")
+                            Text(stringResource(R.string.net_connect_nextcloud_webdav))
                         }
                     }
                 }
@@ -448,11 +454,15 @@ private fun RemoteLocationFormDialog(
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(if (existing == null) "Añadir ${protocol.label}" else "Editar ${protocol.label}")
+                        val protocolLabel = stringResource(protocol.labelRes)
+                        Text(
+                            if (existing == null) stringResource(R.string.net_add_protocol, protocolLabel)
+                            else stringResource(R.string.net_edit_protocol, protocolLabel)
+                        )
                     },
                     navigationIcon = {
                         IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Cancelar")
+                            Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
                         }
                     },
                     actions = {
@@ -461,7 +471,7 @@ private fun RemoteLocationFormDialog(
                             enabled = host.trim().isNotEmpty(),
                             modifier = Modifier.padding(end = 12.dp)
                         ) {
-                            Text("Guardar")
+                            Text(stringResource(R.string.action_save))
                         }
                     }
                 )
@@ -518,18 +528,20 @@ private fun RemoteLocationFormDialog(
                 }
 
                 item(key = "host_field") {
-                    val hostPlaceholder = when (protocol) {
-                        NetworkProtocol.SMB -> "ej. 192.168.1.101 o 192.168.1.101/carpeta"
-                        NetworkProtocol.WEBDAV -> "ej. ejemplo.com/webdav"
-                        else -> "ej. 192.168.1.101"
-                    }
+                    val hostPlaceholder = stringResource(
+                        when (protocol) {
+                            NetworkProtocol.SMB -> R.string.net_host_hint_smb
+                            NetworkProtocol.WEBDAV -> R.string.net_host_hint_webdav
+                            else -> R.string.net_host_hint_generic
+                        }
+                    )
                     if (protocol == NetworkProtocol.SMB) {
                         OutlinedTextField(
                             value = host,
                             onValueChange = { host = it },
-                            label = { Text("Host") },
+                            label = { Text(stringResource(R.string.net_host)) },
                             placeholder = { Text(hostPlaceholder) },
-                            supportingText = { Text("Opcional: añade /carpeta o déjalo vacío para listar compartidos") },
+                            supportingText = { Text(stringResource(R.string.net_host_helper_smb)) },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                             modifier = Modifier.fillMaxWidth()
@@ -539,7 +551,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = host,
                                 onValueChange = { host = it },
-                                label = { Text("Host") },
+                                label = { Text(stringResource(R.string.net_host)) },
                                 placeholder = { Text(hostPlaceholder) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -548,7 +560,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = portText,
                                 onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                                label = { Text("Puerto") },
+                                label = { Text(stringResource(R.string.net_port)) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -564,7 +576,7 @@ private fun RemoteLocationFormDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Anónimo", style = MaterialTheme.typography.bodyLarge)
+                            Text(stringResource(R.string.net_anonymous), style = MaterialTheme.typography.bodyLarge)
                             Switch(checked = anonymous, onCheckedChange = { anonymous = it })
                         }
                     }
@@ -576,7 +588,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = username,
                                 onValueChange = { username = it },
-                                label = { Text("Usuario") },
+                                label = { Text(stringResource(R.string.net_username)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 modifier = Modifier.fillMaxWidth()
@@ -584,7 +596,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = password,
                                 onValueChange = { password = it },
-                                label = { Text("Contraseña") },
+                                label = { Text(stringResource(R.string.net_password)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
                                 visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
@@ -592,7 +604,9 @@ private fun RemoteLocationFormDialog(
                                     IconButton(onClick = { showPassword = !showPassword }) {
                                         Icon(
                                             imageVector = if (showPassword) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (showPassword) "Ocultar contraseña" else "Mostrar contraseña"
+                                            contentDescription = stringResource(
+                                                if (showPassword) R.string.net_hide_password else R.string.net_show_password
+                                            )
                                         )
                                     }
                                 },
@@ -608,7 +622,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = domain,
                                 onValueChange = { domain = it },
-                                label = { Text("Dominio (opcional)") },
+                                label = { Text(stringResource(R.string.net_domain_optional)) },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 modifier = Modifier.weight(2f)
@@ -616,7 +630,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = portText,
                                 onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                                label = { Text("Puerto") },
+                                label = { Text(stringResource(R.string.net_port)) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -631,7 +645,7 @@ private fun RemoteLocationFormDialog(
                             OutlinedTextField(
                                 value = privateKeyPath,
                                 onValueChange = { privateKeyPath = it },
-                                label = { Text("Clave privada (opcional)") },
+                                label = { Text(stringResource(R.string.net_private_key_optional)) },
                                 placeholder = { Text("/storage/emulated/0/id_ed25519") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -641,7 +655,7 @@ private fun RemoteLocationFormDialog(
                                 OutlinedTextField(
                                     value = privateKeyPassphrase,
                                     onValueChange = { privateKeyPassphrase = it },
-                                    label = { Text("Frase de clave") },
+                                    label = { Text(stringResource(R.string.net_key_passphrase)) },
                                     singleLine = true,
                                     visualTransformation = PasswordVisualTransformation(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Next),
@@ -655,18 +669,18 @@ private fun RemoteLocationFormDialog(
                 if (protocol == NetworkProtocol.FTPS) {
                     item(key = "ftps_security") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("Modo de seguridad", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.net_security_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 SegmentedButton(
                                     selected = !ftpsImplicit,
                                     onClick = { ftpsImplicit = false; if (portText == "990") portText = "21" },
                                     shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                ) { Text("Explícito") }
+                                ) { Text(stringResource(R.string.net_explicit)) }
                                 SegmentedButton(
                                     selected = ftpsImplicit,
                                     onClick = { ftpsImplicit = true; if (portText == "21") portText = "990" },
                                     shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                ) { Text("Implícito") }
+                                ) { Text(stringResource(R.string.net_implicit)) }
                             }
                         }
                     }
@@ -675,20 +689,20 @@ private fun RemoteLocationFormDialog(
                 if (protocol == NetworkProtocol.FTP || protocol == NetworkProtocol.FTPS) {
                     item(key = "ftp_mode_encoding") {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Modo de transferencia", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.net_transfer_mode), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 SegmentedButton(
                                     selected = ftpPassive,
                                     onClick = { ftpPassive = true },
                                     shape = SegmentedButtonDefaults.itemShape(0, 2)
-                                ) { Text("Pasivo") }
+                                ) { Text(stringResource(R.string.net_passive)) }
                                 SegmentedButton(
                                     selected = !ftpPassive,
                                     onClick = { ftpPassive = false },
                                     shape = SegmentedButtonDefaults.itemShape(1, 2)
-                                ) { Text("Activo") }
+                                ) { Text(stringResource(R.string.net_active)) }
                             }
-                            Text("Codificación", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.net_encoding), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("UTF-8", "ISO-8859-1", "Windows-1252").forEach { cs ->
                                     FilterChip(
@@ -707,7 +721,7 @@ private fun RemoteLocationFormDialog(
                         OutlinedTextField(
                             value = basePath,
                             onValueChange = { basePath = it },
-                            label = { Text("Ruta remota (opcional)") },
+                            label = { Text(stringResource(R.string.net_remote_path_optional)) },
                             placeholder = { Text("/") },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -723,7 +737,7 @@ private fun RemoteLocationFormDialog(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Aceptar certificados autofirmados", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            Text(stringResource(R.string.net_accept_self_signed), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                             Switch(checked = acceptSelfSigned, onCheckedChange = { acceptSelfSigned = it })
                         }
                     }
@@ -733,8 +747,8 @@ private fun RemoteLocationFormDialog(
                     OutlinedTextField(
                         value = displayName,
                         onValueChange = { displayName = it },
-                        label = { Text("Nombre visible (opcional)") },
-                        placeholder = { Text("Opcional") },
+                        label = { Text(stringResource(R.string.net_display_name_optional)) },
+                        placeholder = { Text(stringResource(R.string.action_optional)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         modifier = Modifier.fillMaxWidth()
