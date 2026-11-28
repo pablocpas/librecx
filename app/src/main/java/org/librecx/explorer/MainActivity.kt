@@ -387,6 +387,7 @@ private fun LibreCxRoot(
                 onSave = { viewModel.saveTextEditorContent(it) },
                 onReloadCharset = { viewModel.reloadTextEditorCharset(it) },
                 onUpdatePrefs = { wrap, lines, font -> viewModel.updateTextEditorPrefs(wrap, lines, font) },
+                onOpenExternal = { viewModel.openTextEditorFileExternally() },
                 onDismiss = { viewModel.closeTextEditor() }
             )
         }

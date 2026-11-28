@@ -22,12 +22,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.librecx.explorer.data.repository.LocalFileRepository
+import org.librecx.explorer.ui.components.TextEditorDialog
+import org.librecx.explorer.ui.state.TextEditorState
+import java.io.File
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.ClipboardOperation
 import org.librecx.explorer.data.model.ClipboardState
@@ -78,6 +86,9 @@ class UiGlitchHunterTest {
 
     @get:Rule
     val composeRule = createComposeRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
     private fun sampleVolumes() = listOf(
         StorageVolumeInfo(
@@ -794,5 +805,64 @@ class UiGlitchHunterTest {
             "Descargas" to composeRule.onNodeWithText("Descargas").fetchSemanticsNode().boundsInRoot
         )
         assertNoHorizontalOverlap(firstRowTiles, viewportWidthPx)
+    }
+
+    // =========================================================================
+    // 8. LARGE PLAIN TEXT FILES: Bounded stream read + virtualized LazyColumn viewer
+    // =========================================================================
+
+    @Test
+    fun largePlainTextFileReadsBoundedAndOpensInVirtualizedViewerWithExternalHandoff() {
+        val repo = LocalFileRepository(ApplicationProvider.getApplicationContext())
+        val bigLog = File(tempFolder.root, "server_huge.log")
+        // Write ~3 MB of realistic multi-line log data
+        bigLog.bufferedWriter().use { writer ->
+            repeat(50_000) { i ->
+                writer.write("2026-11-28 17:30:00 INFO [worker-$i] Request processed cleanly ok\n")
+            }
+        }
+        val readRes = runBlocking { repo.readTextFileBounded(bigLog, Charsets.UTF_8, maxChars = 64_000) }.getOrThrow()
+        assertEquals(64_000, readRes.content.length)
+        assertTrue("Multi-MB file must report truncated=true", readRes.isTruncated)
+        assertTrue("Original file byte size must be preserved", readRes.totalFileBytes > 3_000_000L)
+
+        // Small file must not be marked truncated
+        val smallTxt = File(tempFolder.root, "notes.txt").apply { writeText("Hola LibreCX") }
+        val smallRes = runBlocking { repo.readTextFileBounded(smallTxt, Charsets.UTF_8, maxChars = 64_000) }.getOrThrow()
+        assertEquals("Hola LibreCX", smallRes.content)
+        assertFalse(smallRes.isTruncated)
+
+        // Render TextEditorDialog in large read-only virtualized mode (including a 10,000-char single-line minified chunk)
+        val largeContent = buildString {
+            repeat(4_000) { append("Line $it: payload entry\n") }
+            append("X".repeat(10_000))
+        }
+        var openedExternal = false
+        composeRule.setContent {
+            LibreCxTheme(themeMode = ThemeMode.LIGHT, dynamicColor = false) {
+                TextEditorDialog(
+                    state = TextEditorState(
+                        file = bigLog,
+                        content = largeContent,
+                        charsetName = "UTF-8",
+                        totalFileBytes = readRes.totalFileBytes,
+                        isTruncated = true,
+                        isReadOnlyLargeFile = true
+                    ),
+                    settings = AppSettings(),
+                    onSave = { throw AssertionError("Save must not be triggered in large read-only mode") },
+                    onReloadCharset = {},
+                    onUpdatePrefs = { _, _, _ -> },
+                    onOpenExternal = { openedExternal = true },
+                    onDismiss = {}
+                )
+            }
+        }
+
+        // Verify read-only banner + "Abrir con" action visible, Save button hidden
+        composeRule.onNodeWithText("Abrir con").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithText("Guardar").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Abrir con").performClick()
+        assertTrue("Clicking 'Abrir con' must trigger external handoff", openedExternal)
     }
 }

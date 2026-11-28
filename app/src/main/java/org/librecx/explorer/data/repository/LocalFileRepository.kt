@@ -659,13 +659,45 @@ class LocalFileRepository(private val context: Context? = null) {
             MediaScannerHelper.scanFile(context, it)
         }
 
-    suspend fun readTextFile(file: File, charset: Charset = Charsets.UTF_8, maxChars: Int = 350_000): Result<String> =
+    data class TextFileReadResult(
+        val content: String,
+        val totalFileBytes: Long,
+        val isTruncated: Boolean
+    )
+
+    suspend fun readTextFileBounded(
+        file: File,
+        charset: Charset = Charsets.UTF_8,
+        maxChars: Int = 2_000_000
+    ): Result<TextFileReadResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val text = file.readText(charset)
-                if (text.length > maxChars) text.substring(0, maxChars) else text
+                val totalBytes = file.length()
+                val sb = StringBuilder(minOf(maxChars, totalBytes.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
+                var truncated = false
+                file.inputStream().buffered().reader(charset).use { reader ->
+                    val buf = CharArray(8192)
+                    while (true) {
+                        val remaining = maxChars - sb.length
+                        if (remaining <= 0) {
+                            if (reader.read() != -1) truncated = true
+                            break
+                        }
+                        val read = reader.read(buf, 0, minOf(buf.size, remaining))
+                        if (read == -1) break
+                        sb.append(buf, 0, read)
+                    }
+                }
+                TextFileReadResult(
+                    content = sb.toString(),
+                    totalFileBytes = totalBytes,
+                    isTruncated = truncated
+                )
             }
         }
+
+    suspend fun readTextFile(file: File, charset: Charset = Charsets.UTF_8, maxChars: Int = 350_000): Result<String> =
+        readTextFileBounded(file, charset, maxChars).map { it.content }
 
     suspend fun writeTextFile(file: File, content: String, charset: Charset = Charsets.UTF_8): Result<Unit> =
         withContext(Dispatchers.IO) {

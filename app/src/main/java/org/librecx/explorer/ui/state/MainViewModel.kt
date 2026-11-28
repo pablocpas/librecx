@@ -89,7 +89,10 @@ data class TextEditorState(
     val content: String,
     val charsetName: String = "UTF-8",
     val isSaving: Boolean = false,
-    val remoteTarget: Pair<NetworkLocation, String>? = null
+    val remoteTarget: Pair<NetworkLocation, String>? = null,
+    val totalFileBytes: Long = file.length(),
+    val isTruncated: Boolean = false,
+    val isReadOnlyLargeFile: Boolean = false
 )
 
 data class ImageViewerState(
@@ -962,7 +965,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             item.category == FileCategory.IMAGE && s.useInternalImageViewer -> openInternalImageViewer(item)
             item.category == FileCategory.VIDEO && s.useInternalVideoPlayer -> openInternalMediaPlayer(item, isVideo = true)
             item.category == FileCategory.AUDIO && s.useInternalMusicPlayer -> openInternalMediaPlayer(item, isVideo = false)
-            FileUtils.isEditableTextFile(item.name) && s.useInternalTextEditor && item.contentUri == null && item.size <= 1_000_000L -> {
+            FileUtils.isEditableTextFile(item.name) && s.useInternalTextEditor && item.contentUri == null -> {
                 openTextEditor(file)
             }
             else -> openWithExternalApp(item)
@@ -1634,13 +1637,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch {
             val cs = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
-            localRepo.readTextFile(file, cs).fold(
-                onSuccess = { content ->
-                    _uiState.update { it.copy(textEditor = TextEditorState(file, content, charsetName, remoteTarget = remoteTarget)) }
+            localRepo.readTextFileBounded(file, cs, maxChars = TEXT_VIEW_MAX_CHARS).fold(
+                onSuccess = { result ->
+                    val lineBreaks = result.content.count { it == '\n' }
+                    val readOnlyLarge = result.isTruncated ||
+                        result.totalFileBytes > TEXT_EDIT_SAFE_BYTES ||
+                        result.content.length > TEXT_EDIT_SAFE_CHARS ||
+                        lineBreaks >= TEXT_EDIT_SAFE_LINES
+                    _uiState.update {
+                        it.copy(
+                            textEditor = TextEditorState(
+                                file = file,
+                                content = result.content,
+                                charsetName = charsetName,
+                                remoteTarget = remoteTarget,
+                                totalFileBytes = result.totalFileBytes,
+                                isTruncated = result.isTruncated,
+                                isReadOnlyLargeFile = readOnlyLarge
+                            )
+                        )
+                    }
                 },
                 onFailure = { emitMessage("No se pudo abrir el archivo: ${it.message}") }
             )
         }
+    }
+
+    fun openTextEditorFileExternally() {
+        val current = _uiState.value.textEditor ?: return
+        val item = FileUtils.toFileItem(current.file, includeChildCount = false)
+        openWithExternalApp(item, "text/plain")
     }
 
     fun reloadTextEditorCharset(charsetName: String) {
@@ -1650,6 +1676,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveTextEditorContent(newContent: String) {
         val current = _uiState.value.textEditor ?: return
+        if (current.isTruncated || current.isReadOnlyLargeFile) {
+            emitMessage("Archivo en modo lectura: ábrelo con otra app para editarlo sin truncar")
+            return
+        }
         viewModelScope.launch {
             _uiState.update { it.copy(textEditor = current.copy(content = newContent, isSaving = true)) }
             val cs = runCatching { Charset.forName(current.charsetName) }.getOrDefault(Charsets.UTF_8)
@@ -1918,7 +1948,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         overrideExternalMime != null -> openWithExternalApp(localItem, overrideExternalMime)
                         SplitApkInstaller.isInstallablePackage(localFile.name) -> installPackageFile(localFile)
                         FileUtils.isArchiveFile(localFile.name) -> openArchivePreview(localFile)
-                        FileUtils.isEditableTextFile(localFile.name) && s.useInternalTextEditor && localFile.length() <= 1_000_000L -> {
+                        FileUtils.isEditableTextFile(localFile.name) && s.useInternalTextEditor -> {
                             openTextEditor(localFile, remoteTarget = location to remoteParent)
                         }
                         else -> openWithExternalApp(localItem)
@@ -2077,5 +2107,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val ACTION_OPEN_SECTION = "org.librecx.explorer.action.OPEN_SECTION"
         const val EXTRA_SECTION = "section"
+        const val TEXT_VIEW_MAX_CHARS = 2_000_000
+        const val TEXT_EDIT_SAFE_BYTES = 128_000L
+        const val TEXT_EDIT_SAFE_CHARS = 120_000
+        const val TEXT_EDIT_SAFE_LINES = 2_500
     }
 }

@@ -27,11 +27,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
@@ -322,10 +325,38 @@ private fun ExifLine(label: String, value: String) {
     }
 }
 
+private data class ViewerLineChunk(
+    val displayLineNumber: String,
+    val text: String
+)
+
+private const val MAX_VIEWER_CHUNK_CHARS = 2_000
+
+private fun splitIntoSafeViewerChunks(content: String): List<ViewerLineChunk> {
+    if (content.isEmpty()) return listOf(ViewerLineChunk("1", ""))
+    val rawLines = content.split('\n')
+    val result = ArrayList<ViewerLineChunk>(rawLines.size)
+    rawLines.forEachIndexed { idx, line ->
+        val num = (idx + 1).toString()
+        if (line.length <= MAX_VIEWER_CHUNK_CHARS) {
+            result.add(ViewerLineChunk(num, line))
+        } else {
+            var pos = 0
+            while (pos < line.length) {
+                val end = minOf(pos + MAX_VIEWER_CHUNK_CHARS, line.length)
+                result.add(ViewerLineChunk(if (pos == 0) num else "", line.substring(pos, end)))
+                pos = end
+            }
+        }
+    }
+    return result
+}
+
 /**
- * CX Explorer Pro Text & Code Editor:
- * Integrated in-file Search (match counter + prev/next), Line Numbers, Word Wrap, Font Size,
- * Charset selector (UTF-8 / ISO-8859-1 / UTF-16), and unsaved changes confirmation!
+ * Built-in Text & Code Editor + Virtualized Large-File Viewer:
+ * - Normal files: editable with Search, Line Numbers, Word Wrap, Font Size, Charset selector, and unsaved confirmation.
+ * - Large files: opens safely in a virtualized read-only LazyColumn viewer (chunking ultra-long lines to prevent
+ *   OOM / StaticLayout crashes) with direct "Abrir con otra app" handoff and zero risk of truncating original files.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -335,20 +366,32 @@ fun TextEditorDialog(
     onSave: (String) -> Unit,
     onReloadCharset: (String) -> Unit,
     onUpdatePrefs: (wordWrap: Boolean, lineNumbers: Boolean, fontSize: Int) -> Unit,
+    onOpenExternal: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
-    var content by remember(state.file.absolutePath, state.charsetName) { mutableStateOf(state.content) }
+    val isReadOnlyLarge = state.isReadOnlyLargeFile || state.isTruncated
+    var content by remember(state.file.absolutePath, state.charsetName, state.content) { mutableStateOf(state.content) }
+    val viewerChunks = remember(content, isReadOnlyLarge) {
+        if (isReadOnlyLarge) splitIntoSafeViewerChunks(content) else emptyList()
+    }
     val lineCount = remember(content) { content.count { it == '\n' } + 1 }
-    val contentBytesSize = remember(content) { content.length.toLong() }
-    val isDirty = content != state.content
+    val displayedSize = remember(state.totalFileBytes, content) {
+        if (state.totalFileBytes > 0L) state.totalFileBytes else content.length.toLong()
+    }
+    val isDirty = !isReadOnlyLarge && content != state.content
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var currentMatchIndex by remember { mutableIntStateOf(0) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showUnsavedConfirm by remember { mutableStateOf(false) }
 
-    val matchOffsets = remember(content, searchQuery) {
-        if (searchQuery.isEmpty()) emptyList()
+    val matchingChunkIndices = remember(viewerChunks, searchQuery, isReadOnlyLarge) {
+        if (!isReadOnlyLarge || searchQuery.isEmpty()) emptyList()
+        else viewerChunks.indices.filter { viewerChunks[it].text.contains(searchQuery, ignoreCase = true) }
+    }
+
+    val matchOffsets = remember(content, searchQuery, isReadOnlyLarge) {
+        if (isReadOnlyLarge || searchQuery.isEmpty()) emptyList()
         else {
             val hits = mutableListOf<Int>()
             var idx = content.indexOf(searchQuery, ignoreCase = true)
@@ -357,6 +400,16 @@ fun TextEditorDialog(
                 idx = content.indexOf(searchQuery, idx + searchQuery.length, ignoreCase = true)
             }
             hits
+        }
+    }
+
+    val matchTotal = if (isReadOnlyLarge) matchingChunkIndices.size else matchOffsets.size
+    val viewerListState = rememberLazyListState()
+
+    LaunchedEffect(currentMatchIndex, matchingChunkIndices, isReadOnlyLarge) {
+        if (isReadOnlyLarge && matchingChunkIndices.isNotEmpty()) {
+            val target = matchingChunkIndices[currentMatchIndex.coerceIn(0, matchingChunkIndices.lastIndex)]
+            viewerListState.animateScrollToItem(target)
         }
     }
 
@@ -378,10 +431,20 @@ fun TextEditorDialog(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val subtitle = buildString {
+                                append(FileUtils.formatSize(displayedSize))
+                                append(" · ")
+                                append(state.charsetName)
+                                append(" · ")
+                                append(if (state.isTruncated) "$lineCount+ líneas" else "$lineCount líneas")
+                                if (isReadOnlyLarge) append(" · Solo lectura")
+                            }
                             Text(
-                                text = "${FileUtils.formatSize(contentBytesSize)} · ${state.charsetName} · $lineCount líneas",
+                                text = subtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     },
@@ -394,20 +457,55 @@ fun TextEditorDialog(
                         IconButton(onClick = { showSearchBar = !showSearchBar }) {
                             Icon(Icons.Rounded.Search, contentDescription = "Buscar en archivo")
                         }
+                        IconButton(onClick = onOpenExternal) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "Abrir con otra app")
+                        }
                         IconButton(onClick = { showSettingsSheet = true }) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Ajustes editor")
                         }
-                        FilledTonalButton(
-                            onClick = { onSave(content) },
-                            enabled = !state.isSaving,
-                            modifier = Modifier.padding(end = 8.dp)
-                        ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Guardar")
+                        if (!isReadOnlyLarge) {
+                            FilledTonalButton(
+                                onClick = { onSave(content) },
+                                enabled = !state.isSaving,
+                                modifier = Modifier.padding(end = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Guardar")
+                            }
                         }
                     }
                 )
+
+                if (isReadOnlyLarge) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = if (state.isTruncated) {
+                                    "Archivo grande (${FileUtils.formatSize(displayedSize)}): vista previa parcial en solo lectura para evitar cierres."
+                                } else {
+                                    "Archivo grande (${FileUtils.formatSize(displayedSize)}): abierto en visor rápido de solo lectura."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = onOpenExternal) {
+                                Text("Abrir con")
+                            }
+                        }
+                    }
+                }
 
                 if (showSearchBar) {
                     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -426,60 +524,113 @@ fun TextEditorDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (matchOffsets.isEmpty()) "0/0" else "${currentMatchIndex + 1}/${matchOffsets.size}",
+                                text = if (matchTotal == 0) "0/0" else "${currentMatchIndex + 1}/$matchTotal",
                                 style = MaterialTheme.typography.labelMedium
                             )
                             IconButton(
-                                enabled = matchOffsets.isNotEmpty(),
+                                enabled = matchTotal > 0,
                                 onClick = {
-                                    currentMatchIndex = if (currentMatchIndex <= 0) matchOffsets.lastIndex else currentMatchIndex - 1
+                                    currentMatchIndex = if (currentMatchIndex <= 0) matchTotal - 1 else currentMatchIndex - 1
                                 }
                             ) { Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Anterior") }
                             IconButton(
-                                enabled = matchOffsets.isNotEmpty(),
+                                enabled = matchTotal > 0,
                                 onClick = {
-                                    currentMatchIndex = (currentMatchIndex + 1) % matchOffsets.size
+                                    currentMatchIndex = (currentMatchIndex + 1) % matchTotal
                                 }
                             ) { Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Siguiente") }
                         }
                     }
                 }
 
-                val verticalScrollState = rememberScrollState()
-                Row(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(8.dp)
-                        .verticalScroll(verticalScrollState)
-                ) {
-                    if (settings.textEditorLineNumbers) {
-                        val gutterText = remember(lineCount) { (1..lineCount).joinToString("\n") }
-                        Text(
-                            text = gutterText,
-                            style = MaterialTheme.typography.bodyMedium.copy(
+                if (isReadOnlyLarge) {
+                    val textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = settings.textEditorFontSize.sp,
+                        lineHeight = (settings.textEditorFontSize + 6).sp
+                    )
+                    val horizontalScroll = rememberScrollState()
+                    val activeMatchChunkIdx = matchingChunkIndices.getOrNull(currentMatchIndex)
+                    SelectionContainer(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = viewerListState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .then(if (!settings.textEditorWordWrap) Modifier.horizontalScroll(horizontalScroll) else Modifier)
+                        ) {
+                            itemsIndexed(viewerChunks) { idx, chunk ->
+                                val isActiveMatch = idx == activeMatchChunkIdx && searchQuery.isNotEmpty()
+                                val rowBg = if (isActiveMatch) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                } else {
+                                    Color.Transparent
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(rowBg, RoundedCornerShape(4.dp))
+                                        .padding(vertical = 1.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    if (settings.textEditorLineNumbers) {
+                                        Text(
+                                            text = chunk.displayLineNumber,
+                                            style = textStyle,
+                                            color = MaterialTheme.colorScheme.outline,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .widthIn(min = 44.dp)
+                                                .padding(end = 10.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = chunk.text,
+                                        style = textStyle,
+                                        softWrap = settings.textEditorWordWrap,
+                                        modifier = if (settings.textEditorWordWrap) Modifier.weight(1f) else Modifier
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val verticalScrollState = rememberScrollState()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(8.dp)
+                            .verticalScroll(verticalScrollState)
+                    ) {
+                        if (settings.textEditorLineNumbers) {
+                            val gutterText = remember(lineCount) { (1..lineCount).joinToString("\n") }
+                            Text(
+                                text = gutterText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = settings.textEditorFontSize.sp,
+                                    lineHeight = (settings.textEditorFontSize + 6).sp
+                                ),
+                                color = MaterialTheme.colorScheme.outline,
+                                modifier = Modifier
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        OutlinedTextField(
+                            value = content,
+                            onValueChange = { content = it },
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontFamily = FontFamily.Monospace,
                                 fontSize = settings.textEditorFontSize.sp,
                                 lineHeight = (settings.textEditorFontSize + 6).sp
                             ),
-                            color = MaterialTheme.colorScheme.outline,
                             modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 16.dp)
+                                .weight(1f)
+                                .then(if (!settings.textEditorWordWrap) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
                     }
-                    OutlinedTextField(
-                        value = content,
-                        onValueChange = { content = it },
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = settings.textEditorFontSize.sp,
-                            lineHeight = (settings.textEditorFontSize + 6).sp
-                        ),
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(if (!settings.textEditorWordWrap) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
-                    )
                 }
             }
         }
