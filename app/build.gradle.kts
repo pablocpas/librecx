@@ -1,8 +1,16 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Release signing from environment variables or local keystore.properties (outside Git).
+// Never silently falls back to the debug signing key.
+val keystoreProperties = rootProject.file("keystore.properties")
+    .takeIf { it.isFile }
+    ?.let { file -> Properties().apply { file.inputStream().use(::load) } }
 
 android {
     namespace = "org.librecx.explorer"
@@ -18,11 +26,40 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        val envStoreFile = System.getenv("LIBRECX_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+        val envStorePass = System.getenv("LIBRECX_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        val envKeyAlias = System.getenv("LIBRECX_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        val envKeyPass = System.getenv("LIBRECX_KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: envStorePass
+
+        if (envStoreFile != null && envStorePass != null && envKeyAlias != null && envKeyPass != null) {
+            create("release") {
+                storeFile = file(envStoreFile)
+                storePassword = envStorePass
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPass
+            }
+        } else if (keystoreProperties != null) {
+            val propStoreFile = keystoreProperties.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+            val propStorePass = keystoreProperties.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+            val propKeyAlias = keystoreProperties.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+            val propKeyPass = keystoreProperties.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+            if (propStoreFile != null && propStorePass != null && propKeyAlias != null && propKeyPass != null) {
+                create("release") {
+                    storeFile = rootProject.file(propStoreFile)
+                    storePassword = propStorePass
+                    keyAlias = propKeyAlias
+                    keyPassword = propKeyPass
+                }
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfigs.findByName("release")?.let { signingConfig = it }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
