@@ -1,5 +1,17 @@
 package org.librecx.explorer.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +80,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +88,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -114,6 +128,42 @@ import org.librecx.explorer.ui.state.ScreenDestination
 import org.librecx.explorer.ui.theme.CatFolderColor
 import java.io.File
 
+private val EmphasizedDecelerate = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1.0f)
+
+private enum class BrowserPageVisualState {
+    LOADING,
+    BLANK,
+    ERROR,
+    CONTENT
+}
+
+private data class BrowserPageSnapshot(
+    val items: List<FileItem>,
+    val mediaFolderGroups: List<MediaFolderGroup>,
+    val showMediaFolderGroups: Boolean,
+    val isLoading: Boolean,
+    val hasLoaded: Boolean,
+    val error: String?,
+    val viewMode: ViewMode,
+    val gridColumns: Int
+)
+
+private fun destinationDepthMeta(destination: ScreenDestination): Pair<String, Int> = when (destination) {
+    is ScreenDestination.LocalBrowser -> {
+        val depth = destination.path.trim('/').split('/').count { it.isNotEmpty() }
+        "local" to depth
+    }
+    is ScreenDestination.RemoteBrowser -> {
+        val depth = destination.currentPath.trim('/').split('/').count { it.isNotEmpty() }
+        "remote:${destination.location.id}" to depth
+    }
+    is ScreenDestination.LibraryCategoryView -> {
+        "lib:${destination.category.name}" to if (destination.folderPath == null) 0 else 1
+    }
+    is ScreenDestination.SafBrowser -> "saf" to 0
+    else -> "other" to 0
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FileBrowserScreen(
@@ -134,6 +184,7 @@ fun FileBrowserScreen(
     searchFilter: SearchFilter,
     isRecursiveSearch: Boolean,
     searchResultsActive: Boolean,
+    hasLoadedBrowserItems: Boolean = true,
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onGoHome: () -> Unit,
@@ -242,7 +293,8 @@ fun FileBrowserScreen(
 
     val selectedFileItems = remember(items, selectedPaths) { items.filter { it.path in selectedPaths } }
 
-    // Remember exact scroll position per directory path (instant CX-style Back navigation!)
+    // Remember exact scroll position, depth, and exiting snapshot per directory path
+    // so folder transitions animate cleanly with zero empty-folder flash or scroll jump.
     val pathKey = when (destination) {
         is ScreenDestination.LocalBrowser -> destination.path
         is ScreenDestination.LibraryCategoryView -> "${destination.category.name}:${destination.folderPath}"
@@ -250,35 +302,40 @@ fun FileBrowserScreen(
         is ScreenDestination.RemoteBrowser -> "${destination.location.id}:${destination.currentPath}"
         else -> "browser"
     }
-    val scrollMemory = remember { HashMap<String, Pair<Int, Int>>() }
-    val listState = rememberLazyListState()
-    val gridState = rememberLazyGridState()
+    val scrollMemory = remember {
+        object : LinkedHashMap<String, Pair<Int, Int>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Int, Int>>?): Boolean = size > 64
+        }
+    }
+    val pageMeta = remember {
+        object : LinkedHashMap<String, Pair<String, Int>>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<String, Int>>?): Boolean = size > 32
+        }
+    }
+    val pageSnapshots = remember {
+        object : LinkedHashMap<String, BrowserPageSnapshot>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, BrowserPageSnapshot>?): Boolean = size > 8
+        }
+    }
+    pageMeta[pathKey] = destinationDepthMeta(destination)
 
-    DisposableEffect(pathKey) {
-        onDispose {
-            scrollMemory[pathKey] = if (settings.viewMode == ViewMode.GRID) {
-                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
-            } else {
-                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
-            }
-        }
-    }
-    LaunchedEffect(pathKey) {
-        val saved = scrollMemory[pathKey]
-        if (saved != null) {
-            listState.scrollToItem(saved.first, saved.second)
-            gridState.scrollToItem(saved.first, saved.second)
-        } else {
-            listState.scrollToItem(0, 0)
-            gridState.scrollToItem(0, 0)
-        }
-    }
+    val currentPage = BrowserPageSnapshot(
+        items = filteredItems,
+        mediaFolderGroups = mediaFolderGroups,
+        showMediaFolderGroups = showMediaFolderGroups,
+        isLoading = isLoading,
+        hasLoaded = hasLoadedBrowserItems,
+        error = error,
+        viewMode = settings.viewMode,
+        gridColumns = settings.gridColumns
+    )
+    pageSnapshots[pathKey] = currentPage
 
     Scaffold(
         topBar = {
             if (selectionMode) {
                 TopAppBar(
-                    title = { Text("${selectedPaths.size} / ${filteredItems.size}") },
+                    title = { Text("${selectedFileItems.size} / ${filteredItems.size}") },
                     navigationIcon = {
                         IconButton(onClick = onClearSelection) {
                             Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel_selection))
@@ -299,10 +356,10 @@ fun FileBrowserScreen(
                         Column {
                             Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                text = if (showMediaFolderGroups) {
-                                    stringResource(R.string.browser_folders_count, mediaFolderGroups.size)
-                                } else {
-                                    stringResource(R.string.browser_items_count, filteredItems.size)
+                                text = when {
+                                    !hasLoadedBrowserItems && filteredItems.isEmpty() && error == null -> " "
+                                    showMediaFolderGroups -> stringResource(R.string.browser_folders_count, mediaFolderGroups.size)
+                                    else -> stringResource(R.string.browser_items_count, filteredItems.size)
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -558,108 +615,195 @@ fun FileBrowserScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(2.dp))
             }
 
-            when {
-                isLoading && filteredItems.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+            // Material 3 Shared Axis X (Google's recommended hierarchical folder transition):
+            // subtle 24.dp directional glide + crisp non-overlapping fade over solid background.
+            val sharedAxisSlidePx = with(LocalDensity.current) { 24.dp.roundToPx() }
+            AnimatedContent(
+                targetState = pathKey,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.background),
+                transitionSpec = {
+                    val fromMeta = pageMeta[initialState]
+                    val toMeta = pageMeta[targetState]
+                    val sameGroup = fromMeta != null && toMeta != null && fromMeta.first == toMeta.first
+                    val goingDeeper = sameGroup && toMeta.second > fromMeta.second
+                    val goingUp = sameGroup && toMeta.second < fromMeta.second
+                    when {
+                        goingDeeper -> {
+                            (fadeIn(tween(130, delayMillis = 45, easing = LinearOutSlowInEasing)) +
+                                slideInHorizontally(tween(170, easing = EmphasizedDecelerate)) { sharedAxisSlidePx }) togetherWith
+                                (fadeOut(tween(60, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(tween(150, easing = EmphasizedDecelerate)) { -sharedAxisSlidePx })
+                        }
+                        goingUp -> {
+                            (fadeIn(tween(130, delayMillis = 45, easing = LinearOutSlowInEasing)) +
+                                slideInHorizontally(tween(170, easing = EmphasizedDecelerate)) { -sharedAxisSlidePx }) togetherWith
+                                (fadeOut(tween(60, easing = FastOutLinearInEasing)) +
+                                    slideOutHorizontally(tween(150, easing = EmphasizedDecelerate)) { sharedAxisSlidePx })
+                        }
+                        else -> {
+                            fadeIn(tween(130, delayMillis = 40, easing = LinearOutSlowInEasing)) togetherWith
+                                fadeOut(tween(60, easing = FastOutLinearInEasing))
+                        }
+                    }
+                },
+                label = "folder_transition"
+            ) { pageKey ->
+                val page = if (pageKey == pathKey) currentPage else (pageSnapshots[pageKey] ?: currentPage)
+                val savedScroll = remember(pageKey) { scrollMemory[pageKey] }
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = savedScroll?.first ?: 0,
+                    initialFirstVisibleItemScrollOffset = savedScroll?.second ?: 0
+                )
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = savedScroll?.first ?: 0,
+                    initialFirstVisibleItemScrollOffset = savedScroll?.second ?: 0
+                )
+                val latestPageViewMode by rememberUpdatedState(page.viewMode)
+
+                DisposableEffect(pageKey) {
+                    onDispose {
+                        scrollMemory[pageKey] = if (latestPageViewMode == ViewMode.GRID) {
+                            gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                        } else {
+                            listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+                        }
                     }
                 }
-                error != null -> {
-                    Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(20.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Info,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Text(
-                                    text = error,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onErrorContainer
-                                )
-                                Button(onClick = onRefresh) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(stringResource(R.string.action_retry))
+
+                // If a folder shrunk since last visit, clamp saved index safely once loaded.
+                LaunchedEffect(pageKey, page.hasLoaded, page.items.size) {
+                    if (page.hasLoaded && savedScroll != null && page.items.isNotEmpty() && savedScroll.first > page.items.lastIndex) {
+                        val clamped = page.items.lastIndex
+                        listState.scrollToItem(clamped, 0)
+                        gridState.scrollToItem(clamped, 0)
+                    }
+                }
+
+                val visualState = when {
+                    page.isLoading && page.items.isEmpty() -> BrowserPageVisualState.LOADING
+                    !page.hasLoaded && page.error == null && page.items.isEmpty() -> BrowserPageVisualState.BLANK
+                    page.error != null -> BrowserPageVisualState.ERROR
+                    else -> BrowserPageVisualState.CONTENT
+                }
+
+                Crossfade(
+                    targetState = visualState,
+                    animationSpec = tween(150, easing = FastOutSlowInEasing),
+                    modifier = Modifier.fillMaxSize(),
+                    label = "folder_state_crossfade"
+                ) { state ->
+                    when (state) {
+                        BrowserPageVisualState.LOADING -> {
+                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator()
+                            }
+                        }
+                        BrowserPageVisualState.BLANK -> {
+                            Box(modifier = Modifier.fillMaxSize())
+                        }
+                        BrowserPageVisualState.ERROR -> {
+                            Box(modifier = Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Info,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(36.dp)
+                                        )
+                                        Text(
+                                            text = page.error.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                        Button(onClick = onRefresh) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(stringResource(R.string.action_retry))
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-                showMediaFolderGroups -> {
-                    if (mediaFolderGroups.isEmpty()) {
-                        EmptyFolderView(stringResource(R.string.browser_no_files_category))
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(mediaFolderGroups, key = { it.folderPath }) { group ->
-                                MediaFolderGroupRow(group = group, onClick = { onOpenMediaFolder(group) })
+                        BrowserPageVisualState.CONTENT -> when {
+                            page.showMediaFolderGroups -> {
+                                if (page.mediaFolderGroups.isEmpty()) {
+                                    EmptyFolderView(stringResource(R.string.browser_no_files_category))
+                                } else {
+                                    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(page.mediaFolderGroups, key = { it.folderPath }) { group ->
+                                            MediaFolderGroupRow(group = group, onClick = { onOpenMediaFolder(group) })
+                                        }
+                                    }
+                                }
                             }
-                        }
-                    }
-                }
-                filteredItems.isEmpty() -> {
-                    EmptyFolderView(
-                        stringResource(
-                            if (searchQuery.isNotBlank() || searchFilter.isActive) R.string.browser_no_results else R.string.browser_empty_folder
-                        )
-                    )
-                }
-                settings.viewMode == ViewMode.GRID -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(settings.gridColumns.coerceIn(2, 4)),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 84.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(
-                            items = filteredItems,
-                            key = { it.path },
-                            contentType = { if (it.isDirectory) "dir" else it.category.name }
-                        ) { item ->
-                            FileGridItem(
-                                item = item,
-                                isSelected = item.path in selectedPaths,
-                                hideFilename = settings.hideGridFilename,
-                                showThumbnails = settings.showThumbnails,
-                                onClick = { onFileClick(item) },
-                                onLongClick = { onFileLongClick(item) },
-                                onToggleCheck = { onFileLongClick(item) }
-                            )
-                        }
-                    }
-                }
-                else -> {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 84.dp)
-                    ) {
-                        items(
-                            items = filteredItems,
-                            key = { it.path },
-                            contentType = { if (it.isDirectory) "dir" else it.category.name }
-                        ) { item ->
-                            FileListItem(
-                                item = item,
-                                isSelected = item.path in selectedPaths,
-                                compact = settings.viewMode == ViewMode.COMPACT_LIST,
-                                showThumbnails = settings.showThumbnails,
-                                onClick = { onFileClick(item) },
-                                onLongClick = { onFileLongClick(item) },
-                                onToggleCheck = { onFileLongClick(item) }
-                            )
+                            page.items.isEmpty() -> {
+                                EmptyFolderView(
+                                    stringResource(
+                                        if (searchQuery.isNotBlank() || searchFilter.isActive) R.string.browser_no_results else R.string.browser_empty_folder
+                                    )
+                                )
+                            }
+                            page.viewMode == ViewMode.GRID -> {
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Fixed(page.gridColumns.coerceIn(2, 4)),
+                                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 84.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(
+                                        items = page.items,
+                                        key = { it.path },
+                                        contentType = { if (it.isDirectory) "dir" else it.category.name }
+                                    ) { item ->
+                                        FileGridItem(
+                                            item = item,
+                                            isSelected = item.path in selectedPaths,
+                                            hideFilename = settings.hideGridFilename,
+                                            showThumbnails = settings.showThumbnails,
+                                            onClick = { onFileClick(item) },
+                                            onLongClick = { onFileLongClick(item) },
+                                            onToggleCheck = { onFileLongClick(item) }
+                                        )
+                                    }
+                                }
+                            }
+                            else -> {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(bottom = 84.dp)
+                                ) {
+                                    items(
+                                        items = page.items,
+                                        key = { it.path },
+                                        contentType = { if (it.isDirectory) "dir" else it.category.name }
+                                    ) { item ->
+                                        FileListItem(
+                                            item = item,
+                                            isSelected = item.path in selectedPaths,
+                                            compact = page.viewMode == ViewMode.COMPACT_LIST,
+                                            showThumbnails = settings.showThumbnails,
+                                            onClick = { onFileClick(item) },
+                                            onLongClick = { onFileLongClick(item) },
+                                            onToggleCheck = { onFileLongClick(item) }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

@@ -29,13 +29,18 @@ data class PickRequest(
     val allowMultiple: Boolean,
     val callerLabel: String? = null
 ) {
-    private val normalized = mimeTypes.map { it.lowercase(Locale.ROOT).trim() }.filter { it.isNotEmpty() }
+    private val normalized = mimeTypes
+        .map { it.substringBefore(';').lowercase(Locale.ROOT).trim() }
+        .filter { it.isNotEmpty() }
 
     val acceptsEverything: Boolean = normalized.isEmpty() || normalized.any { it == "*/*" || it == "*" }
 
     fun accepts(item: FileItem): Boolean {
         if (item.isDirectory || acceptsEverything) return true
-        val mime = item.mimeType.lowercase(Locale.ROOT)
+        val rawMime = item.mimeType.ifBlank {
+            org.librecx.explorer.data.repository.FileUtils.guessMimeType(item.name, false)
+        }
+        val mime = rawMime.substringBefore(';').lowercase(Locale.ROOT).trim()
         return normalized.any { wanted ->
             when {
                 wanted.endsWith("/*") -> mime.startsWith(wanted.removeSuffix("*"))
@@ -47,7 +52,7 @@ data class PickRequest(
     companion object {
         /** Maps legacy PICK cursor types (vnd.android.cursor.dir/image) to regular MIME wildcards. */
         fun normalizeMime(type: String?): String? {
-            val t = type?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+            val t = type?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
             if (!t.startsWith("vnd.android.cursor")) return t
             return when {
                 t.endsWith("/image") -> "image/*"

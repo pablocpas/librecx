@@ -19,20 +19,24 @@ import org.librecx.explorer.data.model.StorageBreakdown
 import org.librecx.explorer.data.model.StorageScanProgress
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
  * High-performance storage analyzer:
- * - Single-pass iterative filesystem walk (zero recursion stack overflow, cooperative cancellation)
+ * - Single-pass iterative NIO filesystem walk (zero recursion stack overflow, NOFOLLOW_LINKS symlink safety)
  * - 3-stage parallel duplicate detection (exact size -> head+tail 64KB fingerprint -> full 64KB-buffered SHA-256)
  *   running across up to 4 parallel I/O workers.
  */
 class StorageAnalyzerRepository {
 
     private data class SizedFile(val file: File, val size: Long)
-    private data class PendingDirectory(val file: File, val topLevelFolder: FolderTotals?)
+    private data class PendingDirectory(val path: Path, val topLevelFolder: FolderTotals?, val insideHidden: Boolean)
 
     private class FolderTotals(val directory: File) {
         var size = 0L
@@ -84,84 +88,95 @@ class StorageAnalyzerRepository {
         val filesWithSharedSize = HashMap<Long, MutableList<File>>()
         val topLevelFolders = mutableListOf<FolderTotals>()
 
-        val visitedDirs = HashSet<String>(256)
-        runCatching { rootDir.canonicalPath }.getOrNull()?.let { visitedDirs.add(it) }
+        val rootCanon = runCatching { rootDir.canonicalFile }.getOrElse { rootDir }
+        val rootPath = rootCanon.toPath()
         val stack = ArrayDeque<PendingDirectory>(256)
-        stack.add(PendingDirectory(rootDir, null))
+        stack.add(PendingDirectory(rootPath, null, insideHidden = false))
 
-        val skippedDirectoryPrefix = skipTrashPath?.takeIf { it.isNotEmpty() }?.plus(File.separator)
+        val skippedCanon = skipTrashPath?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { File(it).canonicalPath }.getOrDefault(it).trimEnd(File.separatorChar)
+        }
+        val skippedDirectoryPrefix = skippedCanon?.plus(File.separator)
         onProgress(StorageScanProgress.ScanningFiles())
         var lastReportedFiles = 0
         var lastProgressTime = System.nanoTime()
 
         fun isInsideSkipTrash(path: String): Boolean =
-            skippedDirectoryPrefix != null && (path == skipTrashPath || path.startsWith(skippedDirectoryPrefix))
+            skippedCanon != null && (path == skippedCanon || (skippedDirectoryPrefix != null && path.startsWith(skippedDirectoryPrefix)))
 
         while (stack.isNotEmpty()) {
             ensureActive()
-            val (dir, topLevelFolder) = stack.removeLast()
-            if (isInsideSkipTrash(dir.absolutePath)) continue
+            val (dirPath, topLevelFolder, insideHidden) = stack.removeLast()
+            val dirPathStr = dirPath.toString()
+            if (isInsideSkipTrash(dirPathStr)) continue
 
-            val children = dir.listFiles() ?: continue
-            if (children.isEmpty() && dir != rootDir && !dir.name.startsWith(".")) {
-                emptyDirs.add(dir)
-                continue
-            }
+            val stream = runCatching { Files.newDirectoryStream(dirPath) }.getOrNull() ?: continue
+            var hasAnyChild = false
+            stream.use { entries ->
+                var steps = 0
+                for (childPath in entries) {
+                    hasAnyChild = true
+                    if ((++steps and 63) == 0) ensureActive()
+                    val childStr = childPath.toString()
+                    if (isInsideSkipTrash(childStr)) continue
+                    val attrs = runCatching {
+                        Files.readAttributes(childPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    }.getOrNull() ?: continue
+                    // Skip ALL symlinks (both directories and files) so symlinks are never double-counted
+                    // or reported as false duplicates of their real targets!
+                    if (attrs.isSymbolicLink) continue
 
-            for (child in children) {
-                ensureActive()
-                val childPath = child.absolutePath
-                if (isInsideSkipTrash(childPath)) continue
-                if (child.isDirectory) {
-                    val isSymlink = runCatching { java.nio.file.Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)
-                    if (!isSymlink) {
-                        val canonical = runCatching { child.canonicalPath }.getOrNull()
-                        if (canonical != null && visitedDirs.add(canonical)) {
-                            val folder = topLevelFolder ?: FolderTotals(child).also(topLevelFolders::add)
-                            stack.add(PendingDirectory(child, folder))
+                    val name = childPath.fileName?.toString() ?: continue
+                    val childFile = childPath.toFile()
+                    if (attrs.isDirectory) {
+                        val folder = topLevelFolder ?: FolderTotals(childFile).also(topLevelFolders::add)
+                        stack.add(PendingDirectory(childPath, folder, insideHidden = insideHidden || name.startsWith(".")))
+                    } else if (attrs.isRegularFile) {
+                        scannedFilesCount++
+                        val now = System.nanoTime()
+                        if (now - lastProgressTime >= PROGRESS_INTERVAL_MS * 1_000_000L) {
+                            onProgress(StorageScanProgress.ScanningFiles(scannedFilesCount))
+                            lastProgressTime = now
+                            lastReportedFiles = scannedFilesCount
                         }
-                    }
-                } else {
-                    scannedFilesCount++
-                    val now = System.nanoTime()
-                    if (now - lastProgressTime >= PROGRESS_INTERVAL_MS * 1_000_000L) {
-                        onProgress(StorageScanProgress.ScanningFiles(scannedFilesCount))
-                        lastProgressTime = now
-                        lastReportedFiles = scannedFilesCount
-                    }
-                    val size = child.length()
-                    val name = child.name
-                    val category = FileUtils.classifyFile(name, false)
-                    when (category) {
-                        FileCategory.IMAGE -> imagesBytes += size
-                        FileCategory.VIDEO -> videosBytes += size
-                        FileCategory.AUDIO -> audioBytes += size
-                        FileCategory.DOCUMENT, FileCategory.CODE -> documentsBytes += size
-                        FileCategory.ARCHIVE, FileCategory.APK -> archivesAndApksBytes += size
-                        else -> otherScannedBytes += size
-                    }
+                        val size = attrs.size()
+                        val category = FileUtils.classifyFile(name, false)
+                        when (category) {
+                            FileCategory.IMAGE -> imagesBytes += size
+                            FileCategory.VIDEO -> videosBytes += size
+                            FileCategory.AUDIO -> audioBytes += size
+                            FileCategory.DOCUMENT, FileCategory.CODE -> documentsBytes += size
+                            FileCategory.ARCHIVE, FileCategory.APK -> archivesAndApksBytes += size
+                            else -> otherScannedBytes += size
+                        }
 
-                    if (topLevelFolder != null) {
-                        topLevelFolder.size += size
-                        topLevelFolder.fileCount++
-                    }
+                        if (topLevelFolder != null) {
+                            topLevelFolder.size += size
+                            topLevelFolder.fileCount++
+                        }
 
-                    if (size >= largeFileThresholdBytes) {
-                        largeFiles.add(SizedFile(child, size))
-                    }
+                        if (size >= largeFileThresholdBytes) {
+                            largeFiles.add(SizedFile(childFile, size))
+                        }
 
-                    val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
-                    if (ext in junkExtensions || name.endsWith("~") || size == 0L) {
-                        junkFiles.add(SizedFile(child, size))
-                    }
+                        // CX Explorer parity: never flag .nomedia, hidden dotfiles, or generic 0-byte marker files as junk!
+                        val dotIdx = name.lastIndexOf('.')
+                        val ext = if (dotIdx > 0) name.substring(dotIdx + 1).lowercase(Locale.ROOT) else ""
+                        if (!name.startsWith(".") && (ext in junkExtensions || name.endsWith("~"))) {
+                            junkFiles.add(SizedFile(childFile, size))
+                        }
 
-                    if (size >= 4096L) {
-                        val first = firstFileBySize.putIfAbsent(size, child)
-                        if (first != null) {
-                            filesWithSharedSize.getOrPut(size) { mutableListOf(first) }.add(child)
+                        if (size >= 4096L) {
+                            val first = firstFileBySize.putIfAbsent(size, childFile)
+                            if (first != null) {
+                                filesWithSharedSize.getOrPut(size) { mutableListOf(first) }.add(childFile)
+                            }
                         }
                     }
                 }
+            }
+            if (!hasAnyChild && dirPath != rootPath && !insideHidden) {
+                emptyDirs.add(dirPath.toFile())
             }
         }
 
@@ -257,9 +272,9 @@ class StorageAnalyzerRepository {
         fun reportProgress() {
             val checked = checkedFiles.get()
             val fraction = if (verifyContents) {
-                (checkedBytes.get().toDouble() / totalBytes).toFloat()
+                if (totalBytes > 0L) (checkedBytes.get().toDouble() / totalBytes).toFloat().coerceIn(0f, 1f) else 1f
             } else {
-                checked.toFloat() / totalFiles
+                (checked.toFloat() / totalFiles).coerceIn(0f, 1f)
             }
             onProgress(StorageScanProgress.CheckingDuplicates(checked, totalFiles, fraction, verifyContents))
         }

@@ -11,7 +11,7 @@ import java.io.File
 object MediaScannerHelper {
 
     fun scanPaths(context: Context?, paths: Collection<String>) {
-        val ctx = context ?: return
+        val ctx = context?.applicationContext ?: return
         val distinct = paths.asSequence().filter { it.isNotBlank() }.distinct().toList()
         if (distinct.isEmpty()) return
         distinct.chunked(200).forEach { chunk ->

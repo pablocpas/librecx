@@ -4,6 +4,7 @@ import org.librecx.explorer.data.repository.FileUtils
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -15,19 +16,26 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Ultra-lightweight pure-Kotlin HTTP/1.1 Web File Server (zero external dependencies):
  * - Responsive modern HTML5 directory browser with breadcrumbs
- * - Full HTTP Range (206 Partial Content) video/audio streaming in any desktop browser
- * - Direct browser file upload (when readOnly = false)
- * - Optional HTTP Basic Auth & strict chroot path-traversal protection
+ * - Full HTTP Range (206 Partial Content, including suffix ranges) streaming
+ * - Direct browser file upload with atomic temp-file writes, CSRF protection, and chroot safety
+ * - Optional HTTP Basic Auth, CSP/nosniff XSS hardening, and bounded threads/headers
  */
 class EmbeddedHttpServer(
     private val rootDir: File,
@@ -39,9 +47,20 @@ class EmbeddedHttpServer(
     private val bindAddress: InetAddress? = null,
     private val onConnectionCountChanged: (Int) -> Unit = {}
 ) {
+    private companion object {
+        const val MAX_LINE_BYTES = 8 * 1024
+        const val MAX_HEADERS = 64
+        const val MAX_WORKERS = 32
+    }
+
     private val running = AtomicBoolean(false)
     private val activeConnections = AtomicInteger(0)
+    private val activeSockets = ConcurrentHashMap.newKeySet<Socket>()
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
     private var executor: ExecutorService? = null
 
     val actualPort: Int
@@ -52,15 +71,31 @@ class EmbeddedHttpServer(
 
     fun start() {
         if (running.getAndSet(true)) return
-        val ss = if (bindAddress != null) ServerSocket(port, 50, bindAddress) else ServerSocket(port)
+        val ss = try {
+            if (bindAddress != null) ServerSocket(port, 50, bindAddress) else ServerSocket(port)
+        } catch (t: Throwable) {
+            running.set(false)
+            throw t
+        }
         serverSocket = ss
-        val pool = Executors.newCachedThreadPool()
+        val pool = ThreadPoolExecutor(
+            2,
+            MAX_WORKERS,
+            60L,
+            TimeUnit.SECONDS,
+            LinkedBlockingQueue(64),
+            ThreadPoolExecutor.AbortPolicy()
+        )
         executor = pool
         pool.execute {
             while (running.get() && !ss.isClosed) {
                 try {
                     val client = ss.accept()
-                    pool.execute { handleClient(client) }
+                    try {
+                        pool.execute { handleClient(client) }
+                    } catch (_: Exception) {
+                        runCatching { client.close() }
+                    }
                 } catch (_: Exception) {
                     if (!running.get()) break
                 }
@@ -72,6 +107,8 @@ class EmbeddedHttpServer(
         if (!running.getAndSet(false)) return
         runCatching { serverSocket?.close() }
         serverSocket = null
+        activeSockets.forEach { sock -> runCatching { sock.close() } }
+        activeSockets.clear()
         executor?.shutdownNow()
         executor = null
         activeConnections.set(0)
@@ -79,8 +116,9 @@ class EmbeddedHttpServer(
     }
 
     private fun handleClient(socket: Socket) {
+        activeSockets.add(socket)
         val count = activeConnections.incrementAndGet()
-        onConnectionCountChanged(count)
+        if (running.get()) onConnectionCountChanged(count)
         try {
             socket.soTimeout = 30_000
             val input = BufferedInputStream(socket.getInputStream())
@@ -93,9 +131,15 @@ class EmbeddedHttpServer(
             val rawTarget = parts[1]
 
             val headers = HashMap<String, String>()
+            var headerCount = 0
             while (true) {
                 val line = readAsciiLine(input) ?: break
                 if (line.isEmpty()) break
+                headerCount++
+                if (headerCount > MAX_HEADERS) {
+                    sendText(output, 431, "Request Header Fields Too Large", "Too many headers")
+                    return
+                }
                 val colon = line.indexOf(':')
                 if (colon > 0) {
                     headers[line.substring(0, colon).trim().lowercase(Locale.ROOT)] = line.substring(colon + 1).trim()
@@ -109,15 +153,15 @@ class EmbeddedHttpServer(
 
             val rawPath = rawTarget.substringBefore('?')
             val query = rawTarget.substringAfter('?', "")
-            val decodedPath = runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }.getOrDefault(rawPath)
+            val decodedPath = percentDecodePath(rawPath)
 
             when (method) {
                 "GET", "HEAD" -> {
                     val target = resolveSafe(decodedPath)
                     if (target == null || !target.exists()) {
-                        sendText(output, 404, "Not Found", "Archivo o carpeta no encontrada")
+                        sendText(output, 404, "Not Found", "Not Found")
                     } else if (target.isDirectory) {
-                        val html = renderDirectoryHtml(decodedPath, target)
+                        val html = renderDirectoryHtml(target)
                         sendHtml(output, html, headOnly = method == "HEAD")
                     } else {
                         serveFile(output, target, headers["range"], headOnly = method == "HEAD")
@@ -125,26 +169,47 @@ class EmbeddedHttpServer(
                 }
                 "PUT" -> {
                     if (readOnly) {
-                        sendText(output, 403, "Forbidden", "Servidor en modo solo lectura")
+                        sendText(output, 403, "Forbidden", "Read-only mode")
+                        return
+                    }
+                    if (!isSameOriginRequest(headers)) {
+                        sendText(output, 403, "Forbidden", "Cross-origin request rejected")
                         return
                     }
                     val target = resolveSafe(decodedPath)
                     if (target == null || target.isDirectory) {
-                        sendText(output, 400, "Bad Request", "Ruta de subida no válida")
+                        sendText(output, 400, "Bad Request", "Invalid upload path")
+                        return
+                    }
+                    if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+                        sendText(output, 501, "Not Implemented", "Chunked upload not supported")
                         return
                     }
                     val contentLength = headers["content-length"]?.toLongOrNull() ?: -1L
                     if (contentLength < 0L) {
-                        sendText(output, 400, "Bad Request", "Content-Length requerido")
+                        sendText(output, 411, "Length Required", "Content-Length required")
                         return
                     }
                     target.parentFile?.mkdirs()
-                    FileOutputStream(target).use { fos -> copyFixed(input, fos, contentLength) }
+                    writeUploadedFileAtomically(input, target, contentLength)
                     sendText(output, 201, "Created", "OK")
                 }
                 "POST" -> {
                     if (readOnly) {
-                        sendText(output, 403, "Forbidden", "Servidor en modo solo lectura")
+                        sendText(output, 403, "Forbidden", "Read-only mode")
+                        return
+                    }
+                    if (!isSameOriginRequest(headers)) {
+                        sendText(output, 403, "Forbidden", "Cross-origin request rejected")
+                        return
+                    }
+                    if (headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true) {
+                        sendText(output, 501, "Not Implemented", "Chunked upload not supported")
+                        return
+                    }
+                    val contentLength = headers["content-length"]?.toLongOrNull() ?: -1L
+                    if (contentLength < 0L) {
+                        sendText(output, 411, "Length Required", "Content-Length required")
                         return
                     }
                     val dirParam = query.split('&')
@@ -158,25 +223,66 @@ class EmbeddedHttpServer(
                         ?.let { runCatching { URLDecoder.decode(it, StandardCharsets.UTF_8.name()) }.getOrDefault("") }
                         ?.substringAfterLast('/')
                         ?.substringAfterLast('\\')
+                        ?.filterNot { it.code < 32 || it.code == 127 }
+                        ?.trim()
                         .orEmpty()
                     val targetDir = resolveSafe(dirParam)
-                    val contentLength = headers["content-length"]?.toLongOrNull() ?: 0L
-                    if (targetDir == null || !targetDir.isDirectory || nameParam.isBlank()) {
-                        sendText(output, 400, "Bad Request", "Nombre de archivo o carpeta no válidos")
+                    if (targetDir == null || !targetDir.isDirectory ||
+                        nameParam.isBlank() || nameParam == "." || nameParam == ".."
+                    ) {
+                        sendText(output, 400, "Bad Request", "Invalid filename or folder")
                         return
                     }
                     val outFile = FileUtils.uniqueTargetFile(targetDir, nameParam)
-                    FileOutputStream(outFile).use { fos -> copyFixed(input, fos, contentLength) }
-                    sendText(output, 200, "OK", "Subido: ${outFile.name}")
+                    val outCanon = runCatching { outFile.canonicalPath }.getOrNull()
+                    val dirCanon = runCatching { targetDir.canonicalPath }.getOrNull()
+                    if (outCanon == null || dirCanon == null || !outCanon.startsWith(dirCanon + File.separator)) {
+                        sendText(output, 400, "Bad Request", "Invalid upload destination")
+                        return
+                    }
+                    writeUploadedFileAtomically(input, outFile, contentLength)
+                    sendText(output, 200, "OK", "Uploaded: ${outFile.name}")
                 }
-                else -> sendText(output, 405, "Method Not Allowed", "Método no soportado")
+                else -> sendText(output, 405, "Method Not Allowed", "Method Not Allowed")
             }
         } catch (_: Exception) {
-            // Client disconnected or timed out
+            // Client disconnected, timed out, or sent malformed/oversized request
         } finally {
+            activeSockets.remove(socket)
             runCatching { socket.close() }
             val c = activeConnections.decrementAndGet().coerceAtLeast(0)
-            onConnectionCountChanged(c)
+            if (running.get()) onConnectionCountChanged(c)
+        }
+    }
+
+    private fun isSameOriginRequest(headers: Map<String, String>): Boolean {
+        val secFetchSite = headers["sec-fetch-site"]?.lowercase(Locale.ROOT)
+        if (secFetchSite != null && secFetchSite != "same-origin" && secFetchSite != "none") {
+            return false
+        }
+        val origin = headers["origin"]?.trim() ?: return true
+        val host = headers["host"]?.trim() ?: return false
+        return origin.equals("http://$host", ignoreCase = true) || origin.equals("https://$host", ignoreCase = true)
+    }
+
+    private fun writeUploadedFileAtomically(input: InputStream, target: File, contentLength: Long) {
+        val parent = target.parentFile ?: rootDir
+        val tempFile = File(parent, ".librecx_up_${UUID.randomUUID().toString().take(8)}")
+        try {
+            FileOutputStream(tempFile).use { fos -> copyFixed(input, fos, contentLength) }
+            val moved = runCatching {
+                Files.move(tempFile.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                true
+            }.getOrDefault(false)
+            if (!moved) {
+                if (target.exists()) target.delete()
+                if (!tempFile.renameTo(target)) {
+                    throw EOFException("Failed to finalize uploaded file")
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
         }
     }
 
@@ -185,7 +291,9 @@ class EmbeddedHttpServer(
         val decoded = runCatching {
             String(Base64.getDecoder().decode(authHeader.substring(6).trim()), StandardCharsets.UTF_8)
         }.getOrNull() ?: return false
-        return decoded == "$username:$password"
+        val expected = "$username:$password".toByteArray(StandardCharsets.UTF_8)
+        val actual = decoded.toByteArray(StandardCharsets.UTF_8)
+        return MessageDigest.isEqual(expected, actual)
     }
 
     private fun sendAuthRequired(output: OutputStream) {
@@ -219,19 +327,26 @@ class EmbeddedHttpServer(
         var end = (total - 1L).coerceAtLeast(0L)
         var partial = false
 
-        if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=")) {
-            val spec = rangeHeader.removePrefix("bytes=").substringBefore(',').trim()
+        if (!rangeHeader.isNullOrBlank() && rangeHeader.startsWith("bytes=", ignoreCase = true)) {
+            val spec = rangeHeader.substring(6).substringBefore(',').trim()
             val dash = spec.indexOf('-')
             if (dash >= 0) {
-                val s = spec.substring(0, dash).toLongOrNull()
-                val e = spec.substring(dash + 1).toLongOrNull()
-                if (s != null) {
+                val startStr = spec.substring(0, dash).trim()
+                val endStr = spec.substring(dash + 1).trim()
+                val s = startStr.toLongOrNull()
+                val e = endStr.toLongOrNull()
+                if (startStr.isEmpty() && e != null && e > 0L) {
+                    // RFC 9110 suffix-byte-range-spec: bytes=-500
+                    if (total == 0L) {
+                        sendRangeNotSatisfiable(output, total)
+                        return
+                    }
+                    start = (total - e).coerceAtLeast(0L)
+                    end = total - 1L
+                    partial = true
+                } else if (s != null && (endStr.isEmpty() || e != null)) {
                     if (total == 0L || s < 0L || s >= total || (e != null && e < s)) {
-                        val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
-                            "Content-Range: bytes */$total\r\n" +
-                            "Content-Length: 0\r\nConnection: close\r\n\r\n"
-                        output.write(hdr.toByteArray(StandardCharsets.US_ASCII))
-                        output.flush()
+                        sendRangeNotSatisfiable(output, total)
                         return
                     }
                     start = s
@@ -243,9 +358,19 @@ class EmbeddedHttpServer(
 
         val length = if (total == 0L) 0L else (end - start + 1L).coerceAtLeast(0L)
         val statusLine = if (partial) "HTTP/1.1 206 Partial Content" else "HTTP/1.1 200 OK"
+        val lowerMime = mime.lowercase(Locale.ROOT)
+        val ext = file.extension.lowercase(Locale.ROOT)
+        val isActiveWebContent = lowerMime.contains("html") || lowerMime.contains("svg") ||
+            lowerMime.contains("javascript") || lowerMime.contains("xml") ||
+            ext in setOf("html", "htm", "xhtml", "svg", "svgz", "js", "mjs", "xml")
         val headers = buildString {
             append(statusLine).append("\r\n")
             append("Content-Type: ").append(mime).append("\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            if (isActiveWebContent) {
+                append("Content-Security-Policy: sandbox\r\n")
+                append("Content-Disposition: attachment\r\n")
+            }
             append("Accept-Ranges: bytes\r\n")
             append("Content-Length: ").append(length).append("\r\n")
             if (partial && total > 0L) {
@@ -270,48 +395,66 @@ class EmbeddedHttpServer(
         output.flush()
     }
 
-    private fun renderDirectoryHtml(reqPath: String, dir: File): String {
-        val cleanPath = "/" + reqPath.trim('/')
+    private fun sendRangeNotSatisfiable(output: OutputStream, total: Long) {
+        val hdr = "HTTP/1.1 416 Range Not Satisfiable\r\n" +
+            "Content-Range: bytes */$total\r\n" +
+            "Content-Length: 0\r\nConnection: close\r\n\r\n"
+        output.write(hdr.toByteArray(StandardCharsets.US_ASCII))
+        output.flush()
+    }
+
+    private fun virtualPath(dir: File): String {
+        val rootPath = rootDir.canonicalPath.trimEnd(File.separatorChar)
+        val targetPath = dir.canonicalPath
+        val rel = if (targetPath == rootPath) "" else targetPath.removePrefix(rootPath).replace(File.separatorChar, '/')
+        return if (rel.isEmpty()) "/" else if (rel.startsWith("/")) rel else "/$rel"
+    }
+
+    private fun renderDirectoryHtml(dir: File): String {
+        val cleanPath = virtualPath(dir)
         val entries = dir.listFiles().orEmpty()
-            .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase() })
+            .sortedWith(compareByDescending<File> { it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
 
         val rows = buildString {
             if (cleanPath != "/") {
                 val parent = cleanPath.substringBeforeLast('/').ifEmpty { "/" }
-                append("<tr><td><a href=\"${encodeHref(parent)}\">⬆ .. (Subir nivel)</a></td><td>—</td></tr>")
+                append("<tr><td><a href=\"${encodeHref(parent)}\">⬆ ..</a></td><td>—</td></tr>")
             }
             for (f in entries) {
                 val childPath = if (cleanPath == "/") "/${f.name}" else "$cleanPath/${f.name}"
                 val icon = if (f.isDirectory) "📁" else "📄"
-                val size = if (f.isDirectory) "Carpeta" else FileUtils.formatSize(f.length())
+                val size = if (f.isDirectory) "DIR" else FileUtils.formatSize(f.length())
                 append("<tr><td><a href=\"${encodeHref(childPath)}\">$icon ${escapeHtml(f.name)}</a></td><td>$size</td></tr>")
             }
         }
 
-        val jsCleanPath = cleanPath.replace("\\", "\\\\").replace("'", "\\'").replace("\r", "").replace("\n", "")
+        // Pass directory path via HTML-escaped data attribute (never interpolated into <script>) to prevent XSS!
         val uploadBlock = if (!readOnly) {
             """
-            <div class="upload">
+            <div class="upload" id="upbox" data-dir="${escapeHtml(cleanPath)}">
               <input type="file" id="f" multiple />
-              <button onclick="up()">Subir archivos aquí</button>
+              <button onclick="up()">Upload files</button>
               <span id="st"></span>
             </div>
             <script>
             async function up(){
               const files=document.getElementById('f').files;
               const st=document.getElementById('st');
+              const dir=document.getElementById('upbox').dataset.dir||'/';
+              let failed=false;
               for(let i=0;i<files.length;i++){
-                st.textContent='Subiendo '+files[i].name+'...';
-                await fetch('/upload?dir='+encodeURIComponent('$jsCleanPath')+'&name='+encodeURIComponent(files[i].name),{method:'POST',body:files[i]});
+                st.textContent='Uploading '+files[i].name+'...';
+                const r=await fetch('/upload?dir='+encodeURIComponent(dir)+'&name='+encodeURIComponent(files[i].name),{method:'POST',headers:{'X-Requested-With':'LibreCX'},body:files[i]});
+                if(!r.ok){ st.textContent='Error ('+r.status+'): '+files[i].name; failed=true; break; }
               }
-              if(files.length>0) location.reload();
+              if(files.length>0 && !failed) location.reload();
             }
             </script>
             """.trimIndent()
         } else ""
 
         return """
-            <!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+            <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
             <title>LibreCX · ${escapeHtml(cleanPath)}</title>
             <style>
             body{font-family:system-ui,-apple-system,sans-serif;max-width:920px;margin:0 auto;padding:18px;background:#f7f8fb;color:#1b1b1f}
@@ -322,7 +465,7 @@ class EmbeddedHttpServer(
             td{padding:11px 14px;border-bottom:1px solid #eee;font-size:15px} td:last-child{text-align:right;color:#5f6368;white-space:nowrap}
             a{text-decoration:none;color:#1b1b1f;font-weight:500} a:hover{color:#1a73e8}
             </style></head><body>
-            <h2>LibreCX · Acceso Web</h2><div class="path">${escapeHtml(cleanPath)}</div>
+            <h2>LibreCX · Web Access</h2><div class="path">${escapeHtml(cleanPath)}</div>
             $uploadBlock
             <table>$rows</table>
             </body></html>
@@ -333,10 +476,15 @@ class EmbeddedHttpServer(
         val raw = File(rootDir, pathArg.trimStart('/'))
         val canonical = runCatching { raw.canonicalFile }.getOrNull() ?: return null
         val rootPath = rootDir.canonicalPath
-        return if (canonical.canonicalPath == rootPath || canonical.canonicalPath.startsWith(rootPath + File.separator)) {
-            canonical
-        } else null
+        val prefix = if (rootPath == File.separator) File.separator else rootPath + File.separator
+        val canonPath = canonical.path
+        return if (canonPath == rootPath || canonPath.startsWith(prefix)) canonical else null
     }
+
+    private fun percentDecodePath(rawPath: String): String =
+        runCatching {
+            URLDecoder.decode(rawPath.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+        }.getOrDefault(rawPath)
 
     private fun readAsciiLine(input: InputStream): String? {
         val baos = ByteArrayOutputStream(128)
@@ -344,7 +492,10 @@ class EmbeddedHttpServer(
             val b = input.read()
             if (b == -1) return if (baos.size() == 0) null else baos.toString(StandardCharsets.US_ASCII.name())
             if (b == '\n'.code) break
-            if (b != '\r'.code) baos.write(b)
+            if (b != '\r'.code) {
+                if (baos.size() >= MAX_LINE_BYTES) throw EOFException("HTTP line too long")
+                baos.write(b)
+            }
         }
         return baos.toString(StandardCharsets.US_ASCII.name())
     }
@@ -354,7 +505,7 @@ class EmbeddedHttpServer(
         var remaining = length
         while (remaining > 0L) {
             val read = input.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-            if (read <= 0) break
+            if (read <= 0) throw EOFException("Truncated upload body ($remaining bytes missing)")
             output.write(buf, 0, read)
             remaining -= read
         }

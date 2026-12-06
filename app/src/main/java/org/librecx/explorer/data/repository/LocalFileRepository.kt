@@ -1,13 +1,17 @@
 package org.librecx.explorer.data.repository
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
+import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.documentfile.provider.DocumentFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -28,11 +32,14 @@ import org.librecx.explorer.data.model.SortField
 import org.librecx.explorer.data.model.SortOrder
 import org.librecx.explorer.data.model.StorageVolumeInfo
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.charset.Charset
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
@@ -49,7 +56,9 @@ class LocalFileRepository(private val context: Context? = null) {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             Environment.isExternalStorageManager()
         } else {
-            true
+            val ctx = context ?: return true
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
         }
     }
 
@@ -219,7 +228,9 @@ class LocalFileRepository(private val context: Context? = null) {
             val dir = queue.removeFirst()
             val stream = runCatching { Files.newDirectoryStream(dir) }.getOrNull() ?: continue
             stream.use { entries ->
+                var steps = 0
                 for (child in entries) {
+                    if ((++steps and 63) == 0) coroutineContext.ensureActive()
                     val name = child.fileName?.toString() ?: continue
                     if (!showHidden && name.startsWith(".")) continue
                     val attrs = runCatching {
@@ -264,13 +275,75 @@ class LocalFileRepository(private val context: Context? = null) {
 
     suspend fun listSafTree(treeUriString: String): List<FileItem> = withContext(Dispatchers.IO) {
         val ctx = context ?: return@withContext emptyList()
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val uri = Uri.parse(treeUriString)
+            // Fast path: single ContentResolver query instead of 7 Binder IPCs per child via DocumentFile.
+            val docId = runCatching {
+                if (DocumentsContract.isDocumentUri(ctx, uri)) {
+                    DocumentsContract.getDocumentId(uri)
+                } else {
+                    DocumentsContract.getTreeDocumentId(uri)
+                }
+            }.getOrNull()
+            if (docId != null) {
+                val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(uri, docId)
+                val projection = arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    DocumentsContract.Document.COLUMN_FLAGS
+                )
+                val queried = runCatching {
+                    val items = mutableListOf<FileItem>()
+                    ctx.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                        val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                        val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                        val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                        val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        val flagsIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS)
+                        while (cursor.moveToNext()) {
+                            coroutineContext.ensureActive()
+                            val childId = if (idIdx >= 0) cursor.getString(idIdx) else continue
+                            val childUri = DocumentsContract.buildDocumentUriUsingTree(uri, childId)
+                            val name = (if (nameIdx >= 0) cursor.getString(nameIdx) else null).orEmpty().ifBlank { childId }
+                            val mime = if (mimeIdx >= 0) cursor.getString(mimeIdx) else null
+                            val isDir = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                            val size = if (isDir || sizeIdx < 0 || cursor.isNull(sizeIdx)) 0L else cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                            val mod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+                            val flags = if (flagsIdx >= 0 && !cursor.isNull(flagsIdx)) cursor.getInt(flagsIdx) else 0
+                            val canWrite = (flags and (DocumentsContract.Document.FLAG_SUPPORTS_WRITE or DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE)) != 0
+                            items.add(
+                                FileItem(
+                                    path = childUri.toString(),
+                                    name = name,
+                                    isDirectory = isDir,
+                                    size = size,
+                                    lastModified = mod,
+                                    mimeType = mime ?: FileUtils.guessMimeType(name, isDir),
+                                    category = FileUtils.classifyFile(name, isDir),
+                                    contentUri = childUri.toString(),
+                                    canRead = true,
+                                    canWrite = canWrite,
+                                    formattedSize = if (isDir) "" else FileUtils.formatSize(size),
+                                    formattedDate = FileUtils.formatDate(mod)
+                                )
+                            )
+                        }
+                    }
+                    items.sortedWith(compareByDescending<FileItem> { it.isDirectory }.thenBy { it.name.lowercase() })
+                }.getOrNull()
+                if (queried != null) return@runCatchingCancellable queried
+            }
+
+            // Fallback to DocumentFile for non-standard providers
             val doc = DocumentFile.fromTreeUri(ctx, uri)
                 ?: DocumentFile.fromSingleUri(ctx, uri)
-                ?: return@withContext emptyList()
+                ?: return@runCatchingCancellable emptyList()
             doc.listFiles().map { child ->
-                val name = child.name ?: "Sin nombre"
+                val name = child.name ?: "Unnamed"
                 val isDir = child.isDirectory
                 val size = if (isDir) 0L else child.length()
                 val mod = child.lastModified()
@@ -336,18 +409,20 @@ class LocalFileRepository(private val context: Context? = null) {
             LibraryCategory.APKS,
             LibraryCategory.ARCHIVES -> MediaStore.Files.getContentUri("external")
         }
+        val excludeTrash = "${MediaStore.MediaColumns.DATA} NOT LIKE '%/.librecx_trash/%'"
+        val nonEmptyFile = "${MediaStore.MediaColumns.SIZE} > 0 AND $excludeTrash"
         return when (category) {
             LibraryCategory.IMAGES, LibraryCategory.VIDEOS, LibraryCategory.AUDIO ->
-                Triple(uri, "${MediaStore.MediaColumns.SIZE} > 0", null)
+                Triple(uri, nonEmptyFile, null)
             LibraryCategory.NEW_FILES ->
                 Triple(
                     uri,
-                    "${MediaStore.MediaColumns.DATE_MODIFIED} >= ? AND ${MediaStore.MediaColumns.SIZE} > 0",
+                    "${MediaStore.MediaColumns.DATE_MODIFIED} >= ? AND $nonEmptyFile",
                     arrayOf(sevenDaysAgoSec.toString())
                 )
             LibraryCategory.DOCUMENTS -> Triple(
                 uri,
-                "${MediaStore.MediaColumns.SIZE} > 0 AND (" +
+                "$nonEmptyFile AND (" +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.pdf' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.doc' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.docx' OR " +
@@ -363,21 +438,23 @@ class LocalFileRepository(private val context: Context? = null) {
             )
             LibraryCategory.APKS -> Triple(
                 uri,
-                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.apk' OR " +
+                "$nonEmptyFile AND (" +
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.apk' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.xapk' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.apks' OR " +
-                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.apkm'",
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.apkm')",
                 null
             )
             LibraryCategory.ARCHIVES -> Triple(
                 uri,
-                "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.zip' OR " +
+                "$nonEmptyFile AND (" +
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.zip' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.rar' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.7z' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.tar' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.gz' OR " +
                     "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.bz2' OR " +
-                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.xz'",
+                    "${MediaStore.MediaColumns.DISPLAY_NAME} LIKE '%.xz')",
                 null
             )
         }
@@ -448,12 +525,15 @@ class LocalFileRepository(private val context: Context? = null) {
         return true
     }
 
+    private fun existsNoFollow(file: File): Boolean =
+        runCatching { Files.exists(file.toPath(), LinkOption.NOFOLLOW_LINKS) }.getOrElse { file.exists() }
+
     suspend fun createFolder(parentPath: String, name: String): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val cleanName = name.trim()
             require(isValidEntryName(cleanName)) { "Nombre de carpeta no válido" }
             val target = File(parentPath, cleanName)
-            check(!target.exists()) { "Ya existe un elemento con ese nombre" }
+            check(!existsNoFollow(target)) { "Ya existe un elemento con ese nombre" }
             check(target.mkdirs()) { "No se pudo crear la carpeta" }
             MediaScannerHelper.scanFile(context, target)
             target
@@ -462,46 +542,78 @@ class LocalFileRepository(private val context: Context? = null) {
 
     suspend fun createFile(parentPath: String, name: String, content: String = ""): Result<File> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            FileUtils.runCatchingCancellable {
                 val cleanName = name.trim()
                 require(isValidEntryName(cleanName)) { "Nombre de archivo no válido" }
                 val target = File(parentPath, cleanName)
-                check(!target.exists()) { "Ya existe un archivo con ese nombre" }
-                target.writeText(content)
+                check(target.createNewFile()) { "Ya existe un archivo con ese nombre" }
+                if (content.isNotEmpty()) target.writeText(content)
                 MediaScannerHelper.scanFile(context, target)
                 target
             }
         }
 
     suspend fun rename(sourcePath: String, newName: String): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val cleanName = newName.trim()
             require(isValidEntryName(cleanName)) { "Nombre no válido" }
             val source = File(sourcePath)
-            check(source.exists()) { "El elemento no existe" }
+            check(existsNoFollow(source)) { "El elemento no existe" }
             val parent = source.parentFile ?: error("Sin carpeta padre")
             val target = File(parent, cleanName)
-            check(!target.exists()) { "Ya existe un elemento llamado $cleanName" }
-            check(source.renameTo(target)) { "No se pudo renombrar el elemento" }
+            if (source.name == cleanName) return@runCatchingCancellable source
+
+            // CX Explorer parity: case-only rename (e.g. photo.jpg -> Photo.jpg) on case-insensitive
+            // FAT32/exFAT/FUSE Android storage requires a two-step rename through a temp sibling.
+            val isCaseOnlyRename = source.name.equals(cleanName, ignoreCase = true)
+            if (isCaseOnlyRename) {
+                val temp = File(parent, ".librecx_ren_${UUID.randomUUID().toString().take(8)}")
+                check(source.renameTo(temp)) { "No se pudo renombrar el elemento" }
+                if (!temp.renameTo(target)) {
+                    temp.renameTo(source)
+                    error("No se pudo renombrar el elemento")
+                }
+            } else {
+                check(!existsNoFollow(target)) { "Ya existe un elemento llamado $cleanName" }
+                check(source.renameTo(target)) { "No se pudo renombrar el elemento" }
+            }
             MediaScannerHelper.scanPaths(context, listOf(source.absolutePath, target.absolutePath))
             target
         }
     }
 
     suspend fun batchRename(items: List<FileItem>, spec: BatchRenameSpec): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val plan = FileUtils.computeBatchRenamePreview(items, spec)
-            val touched = mutableListOf<String>()
-            var count = 0
+                .filter { (item, desiredName) -> item.name != desiredName && isValidEntryName(desiredName) }
+            if (plan.isEmpty()) return@runCatchingCancellable 0
+
+            // Two-phase rename prevents collisions on shifted sequences (file_1 -> file_2, file_2 -> file_3).
+            val staged = mutableListOf<Triple<File, File, String>>() // (origSource, tempFile, desiredName)
             for ((item, desiredName) in plan) {
-                if (item.name == desiredName) continue
+                coroutineContext.ensureActive()
                 val source = File(item.path)
                 val parent = source.parentFile ?: continue
+                if (!existsNoFollow(source)) continue
+                val temp = File(parent, ".librecx_br_${UUID.randomUUID().toString().take(8)}")
+                if (source.renameTo(temp)) {
+                    staged.add(Triple(source, temp, desiredName))
+                }
+            }
+
+            val touched = mutableListOf<String>()
+            var count = 0
+            for ((origSource, temp, desiredName) in staged) {
+                coroutineContext.ensureActive()
+                val parent = temp.parentFile ?: continue
                 val target = FileUtils.uniqueTargetFile(parent, desiredName)
-                if (source.renameTo(target)) {
-                    touched.add(source.absolutePath)
+                if (temp.renameTo(target)) {
+                    touched.add(origSource.absolutePath)
                     touched.add(target.absolutePath)
                     count++
+                } else {
+                    // Roll back failed item to original name
+                    temp.renameTo(origSource)
                 }
             }
             MediaScannerHelper.scanPaths(context, touched)
@@ -510,11 +622,12 @@ class LocalFileRepository(private val context: Context? = null) {
     }
 
     suspend fun toggleHideFiles(files: List<File>): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val touched = mutableListOf<String>()
             var changed = 0
             for (file in files) {
-                if (!file.exists()) continue
+                coroutineContext.ensureActive()
+                if (!existsNoFollow(file)) continue
                 val parent = file.parentFile ?: continue
                 val newName = if (file.name.startsWith(".")) {
                     file.name.trimStart('.').ifEmpty { "archivo" }
@@ -547,6 +660,10 @@ class LocalFileRepository(private val context: Context? = null) {
         onProgress: (FileOperationProgress) -> Unit = {}
     ): Result<Int> = transferItems(sources, destinationDir, isMove = true, onConflict = onConflict, onProgress = onProgress)
 
+    private fun sameFileStore(a: File, b: File): Boolean = runCatching {
+        Files.getFileStore(a.toPath()) == Files.getFileStore(b.toPath())
+    }.getOrDefault(false)
+
     private suspend fun transferItems(
         sources: List<File>,
         destinationDir: File,
@@ -554,34 +671,49 @@ class LocalFileRepository(private val context: Context? = null) {
         onConflict: suspend (ConflictPrompt) -> Pair<ConflictAction, Boolean>,
         onProgress: (FileOperationProgress) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             check(destinationDir.exists() && destinationDir.isDirectory) { "Carpeta de destino no válida" }
             val title = if (isMove) "Moviendo archivos" else "Copiando archivos"
             var processed = 0
             var bytesDone = 0L
             val precomputedSizes = HashMap<String, Long>(sources.size)
             var totalBytes = 0L
+            val copyBuffer = ByteArray(262_144)
+
+            // Skip costly O(N) directory walk when moving on the same filesystem (O(1) renameTo).
             for (src in sources) {
                 coroutineContext.ensureActive()
-                val sz = if (src.isDirectory) FileUtils.calculateDirectorySizeCancellable(src).first else src.length()
+                val sz = if (src.isDirectory) {
+                    if (isMove && sameFileStore(src, destinationDir)) 0L
+                    else FileUtils.calculateDirectorySizeCancellable(src).first
+                } else {
+                    src.length()
+                }
                 precomputedSizes[src.absolutePath] = sz
                 totalBytes += sz
             }
             var rememberedAction: ConflictAction? = null
+            val dstCanon = destinationDir.canonicalPath
 
             for (source in sources) {
-                if (!source.exists()) continue
+                coroutineContext.ensureActive()
+                if (!existsNoFollow(source)) continue
                 val srcCanon = source.canonicalPath
-                val dstCanon = destinationDir.canonicalPath
                 if (isMove && source.parentFile?.canonicalPath == dstCanon) continue
-                if (source.isDirectory && (dstCanon == srcCanon || dstCanon.startsWith(srcCanon + File.separator))) {
+                val srcPrefix = if (srcCanon == File.separator) File.separator else srcCanon + File.separator
+                if (source.isDirectory && (dstCanon == srcCanon || dstCanon.startsWith(srcPrefix))) {
                     error("No se puede ${if (isMove) "mover" else "copiar"} una carpeta dentro de sí misma")
                 }
 
                 onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
                 var target = File(destinationDir, source.name)
+                var replaceExisting = false
 
-                if (target.exists()) {
+                // CX Explorer parity: copying an item into its own parent folder auto-renames
+                // ("name (1).ext") and NEVER offers to overwrite/delete the source itself!
+                if (!isMove && existsNoFollow(target) && runCatching { target.canonicalPath == srcCanon }.getOrDefault(false)) {
+                    target = FileUtils.uniqueTargetFile(destinationDir, source.name)
+                } else if (existsNoFollow(target)) {
                     val action = rememberedAction ?: run {
                         val (chosen, applyAll) = onConflict(
                             ConflictPrompt(
@@ -602,41 +734,74 @@ class LocalFileRepository(private val context: Context? = null) {
                         ConflictAction.RENAME -> target = FileUtils.uniqueTargetFile(destinationDir, source.name)
                         ConflictAction.OVERWRITE_IF_NEWER -> {
                             if (source.lastModified() <= target.lastModified()) continue
-                            if (target.isDirectory) target.deleteRecursively() else target.delete()
+                            replaceExisting = true
                         }
                         ConflictAction.OVERWRITE -> {
-                            if (target.isDirectory) target.deleteRecursively() else target.delete()
+                            replaceExisting = true
                         }
                     }
                 }
 
                 val itemSize = precomputedSizes[source.absolutePath] ?: if (source.isDirectory) 0L else source.length()
+                val sourceIsDir = !Files.isSymbolicLink(source.toPath()) && source.isDirectory
+
                 if (isMove) {
-                    if (!source.renameTo(target)) {
-                        if (source.isDirectory) {
-                            copyDirectoryStreamed(source, target) { delta ->
-                                bytesDone += delta
-                                onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
+                    var movedDirect = false
+                    if (!replaceExisting) {
+                        movedDirect = source.renameTo(target)
+                    } else if (sameFileStore(source, destinationDir)) {
+                        // Safe overwrite move on same FS: stash existing target aside first so failure never loses it.
+                        val backup = File(destinationDir, ".librecx_bak_${UUID.randomUUID().toString().take(8)}")
+                        if (target.renameTo(backup)) {
+                            if (source.renameTo(target)) {
+                                FileUtils.deleteRecursivelyNoFollow(backup)
+                                movedDirect = true
+                            } else {
+                                backup.renameTo(target)
                             }
-                            source.deleteRecursively()
-                        } else {
-                            FileUtils.streamCopyFile(source, target) { delta ->
-                                bytesDone += delta
-                                onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
-                            }
-                            source.delete()
                         }
-                    } else {
+                    }
+                    if (movedDirect) {
                         bytesDone += itemSize
+                    } else {
+                        if (sourceIsDir) {
+                            copyDirectorySafely(source, target, replaceExisting, copyBuffer) { delta ->
+                                bytesDone += delta
+                                onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
+                            }
+                            check(FileUtils.deleteRecursivelyNoFollow(source)) {
+                                "No se pudo eliminar el origen tras mover ${source.name}"
+                            }
+                        } else {
+                            if (replaceExisting) {
+                                FileUtils.streamCopyToTempAndReplace(source, target, buffer = copyBuffer) { delta ->
+                                    bytesDone += delta
+                                    onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
+                                }
+                            } else {
+                                FileUtils.streamCopyFile(source, target, buffer = copyBuffer) { delta ->
+                                    bytesDone += delta
+                                    onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
+                                }
+                            }
+                            check(FileUtils.deleteRecursivelyNoFollow(source)) {
+                                "No se pudo eliminar el origen tras mover ${source.name}"
+                            }
+                        }
                     }
                 } else {
-                    if (source.isDirectory) {
-                        copyDirectoryStreamed(source, target) { delta ->
+                    if (sourceIsDir) {
+                        copyDirectorySafely(source, target, replaceExisting, copyBuffer) { delta ->
+                            bytesDone += delta
+                            onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
+                        }
+                    } else if (replaceExisting) {
+                        FileUtils.streamCopyToTempAndReplace(source, target, buffer = copyBuffer) { delta ->
                             bytesDone += delta
                             onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
                         }
                     } else {
-                        FileUtils.streamCopyFile(source, target) { delta ->
+                        FileUtils.streamCopyFile(source, target, buffer = copyBuffer) { delta ->
                             bytesDone += delta
                             onProgress(FileOperationProgress(title, source.name, processed, sources.size, bytesDone, totalBytes))
                         }
@@ -650,33 +815,84 @@ class LocalFileRepository(private val context: Context? = null) {
         }
     }
 
-    private suspend fun copyDirectoryStreamed(sourceDir: File, targetDir: File, onBytes: (Long) -> Unit) {
-        if (!targetDir.exists()) targetDir.mkdirs()
-        val stack = ArrayDeque<Pair<File, File>>()
-        stack.add(sourceDir to targetDir)
+    /**
+     * Stages directory copies into a temporary sibling when overwriting so a mid-copy failure
+     * or cancellation never destroys the pre-existing target directory.
+     */
+    private suspend fun copyDirectorySafely(
+        sourceDir: File,
+        targetDir: File,
+        replaceExisting: Boolean,
+        buffer: ByteArray,
+        onBytes: (Long) -> Unit
+    ) {
+        if (!replaceExisting) {
+            copyDirectoryStreamed(sourceDir, targetDir, buffer, onBytes)
+            return
+        }
+        val parent = targetDir.parentFile ?: error("Sin carpeta padre para ${targetDir.path}")
+        val stagedDir = File(parent, ".librecx_dir_${UUID.randomUUID().toString().take(8)}")
+        val backupDir = File(parent, ".librecx_bak_${UUID.randomUUID().toString().take(8)}")
+        try {
+            copyDirectoryStreamed(sourceDir, stagedDir, buffer, onBytes)
+            val hadExisting = existsNoFollow(targetDir)
+            if (hadExisting && !targetDir.renameTo(backupDir)) {
+                throw IOException("No se pudo preparar reemplazo de ${targetDir.name}")
+            }
+            if (!stagedDir.renameTo(targetDir)) {
+                if (hadExisting) backupDir.renameTo(targetDir)
+                throw IOException("No se pudo finalizar copia de ${targetDir.name}")
+            }
+            if (hadExisting) FileUtils.deleteRecursivelyNoFollow(backupDir)
+        } catch (t: Throwable) {
+            FileUtils.deleteRecursivelyNoFollow(stagedDir)
+            throw t
+        }
+    }
+
+    private suspend fun copyDirectoryStreamed(
+        sourceDir: File,
+        targetDir: File,
+        buffer: ByteArray,
+        onBytes: (Long) -> Unit
+    ) {
+        if (!targetDir.exists() && !targetDir.mkdirs()) {
+            throw IOException("No se pudo crear la carpeta ${targetDir.name}")
+        }
+        val stack = ArrayDeque<Pair<Path, File>>()
+        stack.add(sourceDir.toPath() to targetDir)
         while (stack.isNotEmpty()) {
             coroutineContext.ensureActive()
-            val (src, dst) = stack.removeLast()
-            val children = src.listFiles() ?: continue
-            for (child in children) {
-                val childTarget = File(dst, child.name)
-                if (child.isDirectory) {
-                    childTarget.mkdirs()
-                    stack.add(child to childTarget)
-                } else {
-                    FileUtils.streamCopyFile(child, childTarget, onBytes)
+            val (srcPath, dst) = stack.removeLast()
+            Files.newDirectoryStream(srcPath).use { entries ->
+                for (childPath in entries) {
+                    coroutineContext.ensureActive()
+                    val attrs = Files.readAttributes(childPath, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    // Never follow symlinks when copying directories (prevents infinite loops & external traversal).
+                    if (attrs.isSymbolicLink) continue
+                    val childName = childPath.fileName?.toString() ?: continue
+                    val childTarget = File(dst, childName)
+                    if (attrs.isDirectory) {
+                        if (!childTarget.exists() && !childTarget.mkdirs()) {
+                            throw IOException("No se pudo crear la subcarpeta $childName")
+                        }
+                        stack.add(childPath to childTarget)
+                    } else if (attrs.isRegularFile) {
+                        FileUtils.streamCopyFile(childPath.toFile(), childTarget, buffer = buffer, onBytesCopied = onBytes)
+                    }
                 }
             }
         }
     }
 
     suspend fun deletePermanently(files: List<File>): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val deletedPaths = mutableListOf<String>()
             var count = 0
             for (file in files) {
-                if (!file.exists()) continue
-                val ok = if (file.isDirectory) file.deleteRecursively() else file.delete()
+                coroutineContext.ensureActive()
+                if (!existsNoFollow(file)) continue
+                val ok = FileUtils.deleteRecursivelyNoFollow(file)
                 if (ok) {
                     deletedPaths.add(file.absolutePath)
                     count++
@@ -712,13 +928,14 @@ class LocalFileRepository(private val context: Context? = null) {
         maxChars: Int = 2_000_000
     ): Result<TextFileReadResult> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            FileUtils.runCatchingCancellable {
                 val totalBytes = file.length()
                 val sb = StringBuilder(minOf(maxChars, totalBytes.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()))
                 var truncated = false
                 file.inputStream().buffered().reader(charset).use { reader ->
                     val buf = CharArray(8192)
                     while (true) {
+                        coroutineContext.ensureActive()
                         val remaining = maxChars - sb.length
                         if (remaining <= 0) {
                             if (reader.read() != -1) truncated = true
@@ -742,6 +959,28 @@ class LocalFileRepository(private val context: Context? = null) {
 
     suspend fun writeTextFile(file: File, content: String, charset: Charset = Charsets.UTF_8): Result<Unit> =
         withContext(Dispatchers.IO) {
-            runCatching { file.writeText(content, charset) }
+            FileUtils.runCatchingCancellable {
+                val parent = file.parentFile
+                if (parent != null && parent.isDirectory) {
+                    val temp = File(parent, ".librecx_txt_${UUID.randomUUID().toString().take(8)}")
+                    try {
+                        temp.writeText(content, charset)
+                        val replaced = runCatching {
+                            Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                            true
+                        }.getOrDefault(false)
+                        if (!replaced) {
+                            file.writeText(content, charset)
+                            temp.delete()
+                        }
+                    } catch (t: Throwable) {
+                        runCatching { temp.delete() }
+                        throw t
+                    }
+                } else {
+                    file.writeText(content, charset)
+                }
+                MediaScannerHelper.scanFile(context, file)
+            }
         }
 }

@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -171,6 +172,7 @@ data class MainUiState(
     val openLocations: List<ScreenDestination> = emptyList(),
     val currentPathSpace: Pair<Long, Long>? = null,
     val isBrowserLoading: Boolean = false,
+    val hasLoadedBrowserItems: Boolean = true,
     val browserError: String? = null,
     val selectedPaths: Set<String> = emptySet(),
     val searchQuery: String = "",
@@ -251,9 +253,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var activeTransferJob: Job? = null
     private var propertiesJob: Job? = null
     private var analyzerJob: Job? = null
+    private var appsLoadJob: Job? = null
+    private var trashLoadJob: Job? = null
+    private var lanScanJob: Job? = null
     private val analyzerMutex = Mutex()
     private var analysisTargetPath: String? = null
-    private var cachedLibraryItems: List<FileItem> = emptyList()
+    private val cachedLibraryItemsByCategory = HashMap<LibraryCategory, List<FileItem>>()
     private var pendingConflictDeferred: CompletableDeferred<Pair<ConflictAction, Boolean>>? = null
     private var lastDashboardRefreshMs: Long = 0L
 
@@ -362,9 +367,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goHome() {
         backStack.clear()
+        browserLoadJob?.cancel()
+        childCountJob?.cancel()
+        analyzerJob?.cancel()
         _uiState.update {
             it.copy(
                 destination = ScreenDestination.Home,
+                browserItems = emptyList(),
+                mediaFolderGroups = emptyList(),
+                isBrowserLoading = false,
+                hasLoadedBrowserItems = true,
+                currentPathSpace = null,
                 selectedPaths = emptySet(),
                 isSearchActive = false,
                 searchQuery = "",
@@ -379,10 +392,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun navigateTo(dest: ScreenDestination, pushCurrent: Boolean = true) {
         val current = _uiState.value.destination
+        if (current is ScreenDestination.Analyzer && dest !is ScreenDestination.Analyzer) {
+            analyzerJob?.cancel()
+        }
+        if (dest != current) {
+            browserLoadJob?.cancel()
+            childCountJob?.cancel()
+        }
         if (pushCurrent && current != dest) backStack.addLast(current)
+        val expectsAsyncLoad = dest is ScreenDestination.RemoteBrowser ||
+            dest is ScreenDestination.SafBrowser ||
+            dest is ScreenDestination.LibraryCategoryView
+        val isBrowserDest = expectsAsyncLoad || dest is ScreenDestination.LocalBrowser
         _uiState.update {
             it.copy(
                 destination = dest,
+                browserItems = if (dest != current) emptyList() else it.browserItems,
+                mediaFolderGroups = if (dest != current) emptyList() else it.mediaFolderGroups,
+                isBrowserLoading = if (dest != current && expectsAsyncLoad) true else false,
+                hasLoadedBrowserItems = if (dest != current && isBrowserDest) false else it.hasLoadedBrowserItems,
+                currentPathSpace = if (dest != current) null else it.currentPathSpace,
                 selectedPaths = emptySet(),
                 isSearchActive = false,
                 searchQuery = "",
@@ -391,6 +420,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 searchResultsActive = false,
                 browserError = null
             )
+        }
+    }
+
+    private fun isAtVolumeRoot(path: String): Boolean {
+        val clean = path.trimEnd('/')
+        if (clean.isEmpty() || clean == "/") return true
+        val primary = localRepo.primaryStorageRoot().absolutePath.trimEnd('/')
+        if (clean == primary) return true
+        return _uiState.value.storageVolumes.any { it.path.trimEnd('/') == clean }
+    }
+
+    private fun reloadIfCurrent(dest: ScreenDestination) {
+        if (_uiState.value.destination == dest) {
+            reloadDestination(dest)
         }
     }
 
@@ -405,9 +448,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun navigateUpOneLevel(): Boolean {
         return when (val dest = _uiState.value.destination) {
             is ScreenDestination.LocalBrowser -> {
-                val rootPath = localRepo.primaryStorageRoot().absolutePath
                 val parent = File(dest.path).parentFile
-                if (parent != null && dest.path != rootPath && dest.path != "/" && parent.canRead()) {
+                if (parent != null && !isAtVolumeRoot(dest.path) && parent.canRead()) {
                     openLocalDirectory(parent.absolutePath, pushToStack = false)
                     true
                 } else {
@@ -440,22 +482,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         when (val dest = state.destination) {
             is ScreenDestination.LocalBrowser -> {
-                val rootPath = localRepo.primaryStorageRoot().absolutePath
                 val parent = File(dest.path).parentFile
-                if (parent != null && dest.path != rootPath && dest.path != "/" && parent.canRead()) {
+                if (parent != null && !isAtVolumeRoot(dest.path) && parent.canRead()) {
                     openLocalDirectory(parent.absolutePath, pushToStack = false)
                     return true
                 }
             }
             is ScreenDestination.LibraryCategoryView -> {
                 if (dest.folderPath != null) {
+                    val cached = cachedLibraryItemsByCategory[dest.category]
                     _uiState.update {
                         it.copy(
                             destination = ScreenDestination.LibraryCategoryView(dest.category),
-                            browserItems = cachedLibraryItems,
+                            browserItems = cached ?: emptyList(),
+                            hasLoadedBrowserItems = cached != null,
                             selectedPaths = emptySet()
                         )
                     }
+                    if (cached == null) loadLibraryCategory(dest.category, null)
                     return true
                 }
             }
@@ -472,9 +516,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (backStack.isNotEmpty()) {
             val prev = backStack.removeLast()
+            browserLoadJob?.cancel()
+            childCountJob?.cancel()
+            if (state.destination is ScreenDestination.Analyzer && prev !is ScreenDestination.Analyzer) {
+                analyzerJob?.cancel()
+            }
+            val cachedItems = if (prev is ScreenDestination.LocalBrowser) {
+                val s = effectiveSettingsForPath(prev.path)
+                val sig = currentSortSignature(s)
+                directoryCache[prev.path]?.takeIf { it.sortSignature == sig }?.items
+            } else null
+            val expectsAsyncLoad = prev is ScreenDestination.RemoteBrowser ||
+                prev is ScreenDestination.SafBrowser ||
+                prev is ScreenDestination.LibraryCategoryView
             _uiState.update {
                 it.copy(
                     destination = prev,
+                    browserItems = cachedItems ?: emptyList(),
+                    mediaFolderGroups = emptyList(),
+                    isBrowserLoading = expectsAsyncLoad,
+                    hasLoadedBrowserItems = if (prev is ScreenDestination.LocalBrowser) cachedItems != null else !expectsAsyncLoad,
+                    currentPathSpace = null,
                     selectedPaths = emptySet(),
                     isSearchActive = false,
                     searchQuery = "",
@@ -484,7 +546,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     browserError = null
                 )
             }
-            reloadDestination(prev)
+            if (prev is ScreenDestination.LocalBrowser) {
+                val s = effectiveSettingsForPath(prev.path)
+                val sig = currentSortSignature(s)
+                loadLocalDirectory(prev.path, directoryCache[prev.path]?.takeIf { it.sortSignature == sig })
+            } else {
+                reloadDestination(prev)
+            }
             return true
         }
         if (state.destination != ScreenDestination.Home) {
@@ -566,31 +634,162 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val current = _uiState.value.destination
         val shouldPush = pushToStack && current !is ScreenDestination.LocalBrowser
         val newDest = ScreenDestination.LocalBrowser(path)
-        if (shouldPush && current != newDest) {
-            backStack.addLast(current)
-        }
 
         val s = effectiveSettingsForPath(path)
         val sig = currentSortSignature(s)
         val cached = directoryCache[path]?.takeIf { it.sortSignature == sig }
 
-        // Instant synchronous state swap: 0ms if cached, ZERO LazyColumn unmount/spinner flicker!
-        _uiState.update {
-            it.copy(
-                destination = newDest,
-                browserItems = cached?.items ?: it.browserItems,
-                isBrowserLoading = false,
-                selectedPaths = emptySet(),
-                isSearchActive = false,
-                searchQuery = "",
-                searchFilter = SearchFilter(),
-                isRecursiveSearch = false,
-                searchResultsActive = false,
-                browserError = null
-            )
+        // Fast path: folder is already cached -> switch immediately with populated items
+        if (cached != null) {
+            if (shouldPush && current != newDest) {
+                backStack.addLast(current)
+            }
+            _uiState.update {
+                it.copy(
+                    destination = newDest,
+                    browserItems = cached.items,
+                    isBrowserLoading = false,
+                    hasLoadedBrowserItems = true,
+                    selectedPaths = emptySet(),
+                    isSearchActive = false,
+                    searchQuery = "",
+                    searchFilter = SearchFilter(),
+                    isRecursiveSearch = false,
+                    searchResultsActive = false,
+                    browserError = null
+                )
+            }
+            trackOpenLocation(newDest)
+            loadLocalDirectory(path, cached)
+            return
         }
-        trackOpenLocation(newDest)
-        loadLocalDirectory(path, cached)
+
+        // Uncached local folder: read on IO first (typically 3-15ms) so destination + items commit
+        // atomically on the exact same frame and the folder slides in ALREADY populated instead of
+        // entering an empty screen where folders suddenly pop in.
+        // If disk IO is slow (>110ms on a huge directory or slow SD card), transition with a spinner.
+        browserLoadJob?.cancel()
+        childCountJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            var committed = false
+            fun commitTransition(
+                items: List<FileItem>,
+                pathSpace: Pair<Long, Long>?,
+                loading: Boolean,
+                hasLoaded: Boolean
+            ) {
+                if (!committed) {
+                    committed = true
+                    if (shouldPush && current != newDest) {
+                        backStack.addLast(current)
+                    }
+                    trackOpenLocation(newDest)
+                }
+                _uiState.update {
+                    it.copy(
+                        destination = newDest,
+                        browserItems = items,
+                        currentPathSpace = pathSpace ?: it.currentPathSpace,
+                        isBrowserLoading = loading,
+                        hasLoadedBrowserItems = hasLoaded,
+                        selectedPaths = emptySet(),
+                        isSearchActive = false,
+                        searchQuery = "",
+                        searchFilter = SearchFilter(),
+                        isRecursiveSearch = false,
+                        searchResultsActive = false,
+                        browserError = null
+                    )
+                }
+            }
+
+            val slowFallbackJob = launch {
+                delay(110L)
+                if (!committed) {
+                    commitTransition(
+                        items = emptyList(),
+                        pathSpace = null,
+                        loading = true,
+                        hasLoaded = false
+                    )
+                }
+            }
+
+            val (dirModified, pathSpace) = withContext(Dispatchers.IO) {
+                File(path).lastModified() to localRepo.getPathStorageSpace(path)
+            }
+            val rawItems = localRepo.listDirectory(path, s.showHiddenFiles, s.sortField, s.sortOrder, s.foldersFirst)
+
+            // Enrich visible subfolder counts within a tiny 35ms budget so item counts are already
+            // shown on Frame 1 without jumping from "Folder" -> "12 items" right after entry.
+            val subDirs = rawItems.asSequence().filter { it.isDirectory }.map { it.path }.take(40).toList()
+            val fastCounts = if (subDirs.isNotEmpty()) {
+                withTimeoutOrNull(35L) { localRepo.countImmediateChildrenFast(subDirs) }
+            } else emptyMap()
+
+            val initialItems = if (!fastCounts.isNullOrEmpty()) {
+                rawItems.map { item ->
+                    if (item.isDirectory) {
+                        val c = fastCounts[item.path]
+                        if (c != null) item.copy(childCount = c) else item
+                    } else item
+                }
+            } else rawItems
+
+            slowFallbackJob.cancel()
+            directoryCache[path] = CachedDir(initialItems, dirModified, sig)
+
+            if (committed) {
+                _uiState.update { st ->
+                    if ((st.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                        st.copy(
+                            browserItems = initialItems,
+                            currentPathSpace = pathSpace,
+                            isBrowserLoading = false,
+                            hasLoadedBrowserItems = true,
+                            browserError = null
+                        )
+                    } else st
+                }
+            } else {
+                commitTransition(
+                    items = initialItems,
+                    pathSpace = pathSpace,
+                    loading = false,
+                    hasLoaded = true
+                )
+            }
+
+            if (subDirs.isNotEmpty() && fastCounts == null) {
+                enrichSubdirCountsAsync(path, rawItems, subDirs, dirModified, sig)
+            }
+        }
+    }
+
+    private fun enrichSubdirCountsAsync(
+        path: String,
+        items: List<FileItem>,
+        subDirs: List<String>,
+        dirModified: Long,
+        sig: String
+    ) {
+        childCountJob?.cancel()
+        childCountJob = viewModelScope.launch {
+            val counts = localRepo.countImmediateChildrenFast(subDirs)
+            if (counts.isEmpty()) return@launch
+            val enriched = items.map { item ->
+                if (item.isDirectory) {
+                    val c = counts[item.path]
+                    if (c != null) item.copy(childCount = c) else item
+                } else item
+            }
+            directoryCache[path] = CachedDir(enriched, dirModified, sig)
+            _uiState.update { state ->
+                if ((state.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                    state.copy(browserItems = enriched)
+                } else state
+            }
+        }
     }
 
     private fun loadLocalDirectory(path: String, cached: CachedDir? = null) {
@@ -610,7 +809,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val spinnerJob = if (cached == null) {
                 launch {
                     delay(140L)
-                    _uiState.update { it.copy(isBrowserLoading = true) }
+                    _uiState.update { st ->
+                        if ((st.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                            st.copy(isBrowserLoading = true)
+                        } else st
+                    }
                 }
             } else null
 
@@ -620,7 +823,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             if (cached != null && cached.dirLastModified == dirModified && dirModified > 0L) {
                 spinnerJob?.cancel()
-                _uiState.update { it.copy(currentPathSpace = pathSpace, isBrowserLoading = false) }
+                _uiState.update { st ->
+                    if ((st.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                        st.copy(currentPathSpace = pathSpace, isBrowserLoading = false, hasLoadedBrowserItems = true)
+                    } else st
+                }
                 return@launch
             }
 
@@ -628,34 +835,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             spinnerJob?.cancel()
             directoryCache[path] = CachedDir(items, dirModified, sig)
 
-            _uiState.update {
-                it.copy(
-                    browserItems = items,
-                    currentPathSpace = pathSpace,
-                    isBrowserLoading = false,
-                    browserError = null
-                )
+            _uiState.update { st ->
+                if ((st.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+                    st.copy(
+                        browserItems = items,
+                        currentPathSpace = pathSpace,
+                        isBrowserLoading = false,
+                        hasLoadedBrowserItems = true,
+                        browserError = null
+                    )
+                } else st
             }
 
             // Enrich visible subfolder counts asynchronously AFTER directory is already rendered!
             val subDirs = items.asSequence().filter { it.isDirectory }.map { it.path }.take(40).toList()
             if (subDirs.isNotEmpty()) {
-                childCountJob = launch {
-                    val counts = localRepo.countImmediateChildrenFast(subDirs)
-                    if (counts.isEmpty()) return@launch
-                    val enriched = items.map { item ->
-                        if (item.isDirectory) {
-                            val c = counts[item.path]
-                            if (c != null) item.copy(childCount = c) else item
-                        } else item
-                    }
-                    directoryCache[path] = CachedDir(enriched, dirModified, sig)
-                    _uiState.update { state ->
-                        if ((state.destination as? ScreenDestination.LocalBrowser)?.path == path) {
-                            state.copy(browserItems = enriched)
-                        } else state
-                    }
-                }
+                enrichSubdirCountsAsync(path, items, subDirs, dirModified, sig)
             }
         }
     }
@@ -677,6 +872,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 destination = ScreenDestination.LibraryCategoryView(dest.category, group.folderPath, group.folderName),
                 browserItems = group.items,
+                hasLoadedBrowserItems = true,
                 selectedPaths = emptySet()
             )
         }
@@ -687,7 +883,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         browserLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
             val allItems = localRepo.queryLibraryCategory(category)
-            cachedLibraryItems = allItems
+            cachedLibraryItemsByCategory[category] = allItems
             val (groups, visibleItems) = withContext(Dispatchers.Default) {
                 val g = allItems
                     .groupBy { item -> File(item.path).parentFile?.absolutePath ?: "/" }
@@ -710,7 +906,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 g to vis
             }
-            _uiState.update { it.copy(browserItems = visibleItems, mediaFolderGroups = groups, isBrowserLoading = false) }
+            _uiState.update { st ->
+                val cur = st.destination as? ScreenDestination.LibraryCategoryView
+                if (cur?.category == category && cur.folderPath == folderPath) {
+                    st.copy(browserItems = visibleItems, mediaFolderGroups = groups, isBrowserLoading = false, hasLoadedBrowserItems = true)
+                } else st
+            }
         }
     }
 
@@ -724,7 +925,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         browserLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
             val items = localRepo.listSafTree(treeUri)
-            _uiState.update { it.copy(browserItems = items, isBrowserLoading = false) }
+            _uiState.update { st ->
+                if ((st.destination as? ScreenDestination.SafBrowser)?.treeUri == treeUri) {
+                    st.copy(browserItems = items, isBrowserLoading = false, hasLoadedBrowserItems = true)
+                } else st
+            }
         }
     }
 
@@ -746,14 +951,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         browserLoadJob = viewModelScope.launch {
             _uiState.update { it.copy(isBrowserLoading = true, browserError = null) }
             remoteRepo.listRemoteDirectory(location, path).fold(
-                onSuccess = { items -> _uiState.update { it.copy(browserItems = items, isBrowserLoading = false) } },
+                onSuccess = { items ->
+                    _uiState.update { st ->
+                        val cur = st.destination as? ScreenDestination.RemoteBrowser
+                        if (cur?.location?.id == location.id && cur.currentPath == path) {
+                            st.copy(browserItems = items, isBrowserLoading = false, hasLoadedBrowserItems = true)
+                        } else st
+                    }
+                },
                 onFailure = { err ->
-                    _uiState.update {
-                        it.copy(
-                            browserItems = emptyList(),
-                            isBrowserLoading = false,
-                            browserError = err.message ?: app.getString(R.string.msg_connect_error, location.name)
-                        )
+                    _uiState.update { st ->
+                        val cur = st.destination as? ScreenDestination.RemoteBrowser
+                        if (cur?.location?.id == location.id && cur.currentPath == path) {
+                            st.copy(
+                                browserItems = emptyList(),
+                                isBrowserLoading = false,
+                                hasLoadedBrowserItems = true,
+                                browserError = err.message ?: app.getString(R.string.msg_connect_error, location.name)
+                            )
+                        } else st
                     }
                 }
             )
@@ -771,9 +987,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadInstalledApps() {
-        viewModelScope.launch {
+        appsLoadJob?.cancel()
+        appsLoadJob = viewModelScope.launch {
+            val includeSystem = _uiState.value.showSystemApps
             _uiState.update { it.copy(isAppsLoading = true, hasUsageAccess = appRepo.hasUsageStatsAccess()) }
-            val list = appRepo.getInstalledApps(_uiState.value.showSystemApps)
+            val list = appRepo.getInstalledApps(includeSystem)
             val apks = localRepo.queryLibraryCategory(LibraryCategory.APKS)
             _uiState.update { it.copy(apps = list, apkFiles = apks, isAppsLoading = false, hasUsageAccess = appRepo.hasUsageStatsAccess()) }
         }
@@ -828,7 +1046,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadTrash() {
-        viewModelScope.launch {
+        trashLoadJob?.cancel()
+        trashLoadJob = viewModelScope.launch {
             val items = trashRepo.listTrash()
             val sysItems = SystemTrashRepository.listSystemTrash(app)
             _uiState.update {
@@ -853,6 +1072,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             trashRepo.restore(entry).fold(
                 onSuccess = { restored ->
+                    invalidateDirCache(restored.parent)
                     MediaScannerHelper.scanFile(app, restored)
                     emitMessage(app.getString(R.string.msg_restored, restored.name))
                     loadTrash()
@@ -923,11 +1143,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = if (settings.value.useRecycleBin) trashRepo.moveToTrash(files) else localRepo.deletePermanently(files)
             result.fold(
                 onSuccess = { count ->
+                    invalidateDirCache()
+                    MediaScannerHelper.scanFiles(app, files)
                     emitMessage(app.getString(R.string.msg_cleaned_items, label, count))
                     if (_uiState.value.destination == ScreenDestination.Analyzer && analysisTargetPath == targetPath) {
                         runStorageAnalysis()
                     }
-                    refreshDashboard()
+                    refreshDashboard(force = true)
                 },
                 onFailure = { emitMessage(app.getString(R.string.msg_clean_error, it.message.orEmpty())) }
             )
@@ -946,9 +1168,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Exact items currently visible in FileBrowserScreen (honoring local search query & SearchFilter).
+     * CX Explorer parity: Select All / Select Range NEVER select hidden non-matching files!
+     */
+    private fun visibleBrowserItems(state: MainUiState): List<FileItem> {
+        if (state.searchResultsActive) return state.browserItems
+        val tokens = FileUtils.searchTokens(state.searchQuery)
+        if (tokens.isEmpty() && !state.searchFilter.isActive) return state.browserItems
+        val now = System.currentTimeMillis()
+        return state.browserItems.filter { item ->
+            FileUtils.nameMatchesTokens(item.name, tokens) &&
+                FileUtils.matchesSearchFilter(item, state.searchFilter, now)
+        }
+    }
+
     fun selectAll() {
         _uiState.update { state ->
-            state.copy(selectedPaths = state.browserItems.filter { isSelectableForPick(state, it) }.map { it.path }.toSet())
+            val visible = visibleBrowserItems(state)
+            state.copy(selectedPaths = visible.filter { isSelectableForPick(state, it) }.map { it.path }.toSet())
         }
     }
 
@@ -968,20 +1206,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Exact CX Explorer `menu_select_range`: selects everything between first and last selected item! */
+    /** Exact CX Explorer `menu_select_range`: selects everything visible between first and last selected item! */
     fun selectRange() {
+        var showHint = false
         _uiState.update { state ->
-            val list = state.browserItems
-            val indices = list.mapIndexedNotNull { idx, item -> if (item.path in state.selectedPaths) idx else null }
-            if (indices.size < 2) {
-                emitMessage(app.getString(R.string.msg_select_range_hint))
+            val list = visibleBrowserItems(state)
+            val firstIdx = list.indexOfFirst { it.path in state.selectedPaths }
+            val lastIdx = list.indexOfLast { it.path in state.selectedPaths }
+            if (firstIdx < 0 || lastIdx <= firstIdx) {
+                showHint = true
                 return@update state
             }
-            val start = indices.first()
-            val end = indices.last()
-            val ranged = list.subList(start, end + 1).filter { isSelectableForPick(state, it) }.map { it.path }.toSet()
+            val ranged = list.subList(firstIdx, lastIdx + 1).filter { isSelectableForPick(state, it) }.map { it.path }.toSet()
             state.copy(selectedPaths = state.selectedPaths + ranged)
         }
+        if (showHint) emitMessage(app.getString(R.string.msg_select_range_hint))
     }
 
     fun clearSelection() = _uiState.update { it.copy(selectedPaths = emptySet()) }
@@ -991,6 +1230,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeSearch() {
+        val wasRecursiveResults = _uiState.value.searchResultsActive
+        val dest = _uiState.value.destination
         _uiState.update {
             it.copy(
                 isSearchActive = false,
@@ -1000,12 +1241,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 searchResultsActive = false
             )
         }
-        reloadDestination(_uiState.value.destination)
+        if (wasRecursiveResults) {
+            reloadDestination(dest)
+        }
     }
 
     fun updateSearch(query: String, recursive: Boolean = _uiState.value.isRecursiveSearch, filter: SearchFilter = _uiState.value.searchFilter) {
         val previous = _uiState.value
-        _uiState.update { it.copy(searchQuery = query, isRecursiveSearch = recursive, searchFilter = filter) }
+        _uiState.update { state ->
+            val next = state.copy(searchQuery = query, isRecursiveSearch = recursive, searchFilter = filter)
+            if (next.selectedPaths.isEmpty()) next
+            else {
+                val visiblePaths = visibleBrowserItems(next).mapTo(HashSet()) { it.path }
+                next.copy(selectedPaths = next.selectedPaths.intersect(visiblePaths))
+            }
+        }
         val dest = previous.destination as? ScreenDestination.LocalBrowser ?: return
 
         val wantsRecursive = recursive && (query.trim().length >= MIN_RECURSIVE_QUERY_LENGTH || filter.isActive)
@@ -1019,14 +1269,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             // Back to plain folder filtering (recursive switched off, or query too short):
             // drop the stale recursive results and show this folder again, filtered in the UI.
             browserLoadJob?.cancel()
+            val cached = directoryCache[dest.path]
             _uiState.update {
                 it.copy(
                     searchResultsActive = false,
                     isBrowserLoading = false,
-                    browserItems = directoryCache[dest.path]?.items ?: emptyList()
+                    hasLoadedBrowserItems = cached != null,
+                    browserItems = cached?.items ?: emptyList()
                 )
             }
-            loadLocalDirectory(dest.path)
+            loadLocalDirectory(dest.path, cached)
         }
     }
 
@@ -1036,13 +1288,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         browserLoadJob = viewModelScope.launch {
             if (debounce) delay(SEARCH_DEBOUNCE_MS)
             _uiState.update {
-                it.copy(browserItems = emptyList(), searchResultsActive = true, isBrowserLoading = true, browserError = null)
+                it.copy(
+                    browserItems = emptyList(),
+                    searchResultsActive = true,
+                    isBrowserLoading = true,
+                    hasLoadedBrowserItems = false,
+                    browserError = null
+                )
             }
             val job = coroutineContext[Job]
             val matches = localRepo.searchDirectory(rootPath, query, settings.value.showHiddenFiles, filter) { partial ->
-                if (job?.isActive == true) _uiState.update { it.copy(browserItems = partial) }
+                if (job?.isActive == true) _uiState.update { it.copy(browserItems = partial, hasLoadedBrowserItems = true) }
             }
-            _uiState.update { it.copy(browserItems = matches, isBrowserLoading = false) }
+            _uiState.update { it.copy(browserItems = matches, isBrowserLoading = false, hasLoadedBrowserItems = true) }
         }
     }
 
@@ -1940,6 +2198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pasteClipboardHere() {
+        if (activeTransferJob?.isActive == true) return
         val clip = _uiState.value.clipboard ?: return
         if (clip.operation == ClipboardOperation.IMPORT) {
             importClipboardHere(clip)
@@ -1986,12 +2245,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     }.onSuccess {
                                         transferred++
                                         if (isMove) {
-                                            remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory)
+                                            remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory).onFailure { err ->
+                                                emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
+                                            }
                                         }
+                                    }.onFailure { err ->
+                                        emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
                                     }
                                 }
                             } finally {
-                                withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
+                                withContext(Dispatchers.IO) { runCatching { FileUtils.deleteRecursivelyNoFollow(tmpDir) } }
                             }
                         } else {
                             // Local -> Remote (files AND folders recursively!)
@@ -2005,30 +2268,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 }.onSuccess {
                                     transferred++
                                     if (isMove) {
-                                        localRepo.deletePermanently(listOf(localFile))
+                                        localRepo.deletePermanently(listOf(localFile)).onFailure { err ->
+                                            emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
+                                        }
                                         invalidateDirCache()
                                     }
+                                }.onFailure { err ->
+                                    emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
                                 }
                             }
                         }
                     }
-                    _uiState.update { it.copy(operationProgress = null, clipboard = null) }
-                    emitMessage(
-                        app.getString(
-                            if (isMove) R.string.msg_moved_to else R.string.msg_uploaded_to,
-                            transferred,
-                            dest.location.name
+                    _uiState.update { it.copy(operationProgress = null, clipboard = if (transferred > 0) null else it.clipboard) }
+                    if (transferred > 0) {
+                        emitMessage(
+                            app.getString(
+                                if (isMove) R.string.msg_moved_to else R.string.msg_uploaded_to,
+                                transferred,
+                                dest.location.name
+                            )
                         )
-                    )
-                    loadRemoteDirectory(dest.location, dest.currentPath)
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                    }
+                    reloadIfCurrent(dest)
+                } catch (e: CancellationException) {
                     _uiState.update { it.copy(operationProgress = null) }
-                    loadRemoteDirectory(dest.location, dest.currentPath)
+                    reloadIfCurrent(dest)
                     throw e
                 } catch (e: Throwable) {
                     _uiState.update { it.copy(operationProgress = null) }
                     emitMessage(app.getString(R.string.msg_transfer_error, e.message.orEmpty()))
-                    loadRemoteDirectory(dest.location, dest.currentPath)
+                    reloadIfCurrent(dest)
                 }
             }
             return
@@ -2063,27 +2332,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }.onSuccess {
                             downloaded++
                             if (isMove) {
-                                remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory)
+                                remoteRepo.deleteRemoteItem(remoteSource, item.path, item.isDirectory).onFailure { err ->
+                                    emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
+                                }
                             }
                         }.onFailure { err ->
                             emitMessage(app.getString(R.string.msg_item_error, item.name, err.message.orEmpty()))
                         }
                     }
                     MediaScannerHelper.scanFile(app, targetDir)
-                    _uiState.update { it.copy(operationProgress = null, clipboard = null) }
-                    emitMessage(
-                        app.getString(
-                            if (isMove) R.string.msg_moved_to else R.string.msg_downloaded_to,
-                            downloaded,
-                            targetDir.name
+                    _uiState.update { it.copy(operationProgress = null, clipboard = if (downloaded > 0) null else it.clipboard) }
+                    if (downloaded > 0) {
+                        emitMessage(
+                            app.getString(
+                                if (isMove) R.string.msg_moved_to else R.string.msg_downloaded_to,
+                                downloaded,
+                                targetDir.name
+                            )
                         )
-                    )
+                    }
                     invalidateDirCache()
-                    loadLocalDirectory(dest.path)
-                } catch (e: kotlinx.coroutines.CancellationException) {
+                    reloadIfCurrent(dest)
+                } catch (e: CancellationException) {
                     _uiState.update { it.copy(operationProgress = null) }
                     invalidateDirCache()
-                    loadLocalDirectory(dest.path)
+                    reloadIfCurrent(dest)
                     throw e
                 }
             }
@@ -2103,26 +2376,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val progressHandler: (FileOperationProgress) -> Unit = { p ->
                 _uiState.update { it.copy(operationProgress = p) }
             }
-            val result = when (clip.operation) {
-                ClipboardOperation.COPY, ClipboardOperation.IMPORT ->
-                    localRepo.copyItems(sources, targetDir, conflictHandler, progressHandler)
-                ClipboardOperation.MOVE -> localRepo.moveItems(sources, targetDir, conflictHandler, progressHandler)
+            try {
+                val result = when (clip.operation) {
+                    ClipboardOperation.COPY, ClipboardOperation.IMPORT ->
+                        localRepo.copyItems(sources, targetDir, conflictHandler, progressHandler)
+                    ClipboardOperation.MOVE -> localRepo.moveItems(sources, targetDir, conflictHandler, progressHandler)
+                }
+                _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+                result.fold(
+                    onSuccess = { count ->
+                        if (count > 0) {
+                            emitMessage(
+                                app.getString(
+                                    if (clip.operation == ClipboardOperation.COPY) R.string.msg_items_copied else R.string.msg_items_moved,
+                                    count
+                                )
+                            )
+                            _uiState.update { it.copy(clipboard = null) }
+                        }
+                        invalidateDirCache()
+                        reloadIfCurrent(dest)
+                    },
+                    onFailure = { emitMessage(app.getString(R.string.msg_paste_error, it.message.orEmpty())) }
+                )
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+                invalidateDirCache()
+                reloadIfCurrent(dest)
+                throw e
             }
-            _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
-            result.fold(
-                onSuccess = { count ->
-                    emitMessage(
-                        app.getString(
-                            if (clip.operation == ClipboardOperation.COPY) R.string.msg_items_copied else R.string.msg_items_moved,
-                            count
-                        )
-                    )
-                    _uiState.update { it.copy(clipboard = null) }
-                    invalidateDirCache()
-                    loadLocalDirectory(dest.path)
-                },
-                onFailure = { emitMessage(app.getString(R.string.msg_paste_error, it.message.orEmpty())) }
-            )
         }
     }
 
@@ -2380,17 +2662,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveTextEditorContent(newContent: String) {
         val current = _uiState.value.textEditor ?: return
+        if (current.isSaving) return
         if (current.isTruncated || current.isReadOnlyLargeFile) {
             emitMessage(app.getString(R.string.msg_readonly_save_blocked))
             return
         }
+        val updated = current.copy(content = newContent, isSaving = true)
         viewModelScope.launch {
-            _uiState.update { it.copy(textEditor = current.copy(content = newContent, isSaving = true)) }
+            _uiState.update { it.copy(textEditor = updated) }
             val cs = runCatching { Charset.forName(current.charsetName) }.getOrDefault(Charsets.UTF_8)
             localRepo.writeTextFile(current.file, newContent, cs).fold(
                 onSuccess = {
                     if (current.externalTarget != null) {
-                        saveTextBackToExternalSource(current)
+                        saveTextBackToExternalSource(updated)
                         return@fold
                     }
                     val remote = current.remoteTarget
@@ -2404,10 +2688,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             },
                             onFailure = { err ->
                                 emitMessage(app.getString(R.string.msg_upload_changes_error, err.message.orEmpty()))
-                                _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
+                                _uiState.update { st ->
+                                    if (st.textEditor != null) st.copy(textEditor = updated.copy(isSaving = false)) else st
+                                }
                             }
                         )
                     } else {
+                        invalidateDirCache(current.file.parent)
                         emitMessage(app.getString(R.string.msg_saved_local, current.file.name))
                         _uiState.update { it.copy(textEditor = null) }
                         reloadDestination(_uiState.value.destination)
@@ -2415,7 +2702,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 },
                 onFailure = {
                     emitMessage(app.getString(R.string.msg_save_error, it.message.orEmpty()))
-                    _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
+                    _uiState.update { st ->
+                        if (st.textEditor != null) st.copy(textEditor = updated.copy(isSaving = false)) else st
+                    }
                 }
             )
         }
@@ -2491,12 +2780,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         FileUtils.readExifMetadata(file)
                     } else null
                     val computeHashes = file.length() <= 150L * 1024L * 1024L
-                    ensureActive()
-                    val md5 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "MD5") }.getOrNull() else null
-                    ensureActive()
-                    val sha1 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "SHA-1") }.getOrNull() else null
-                    ensureActive()
-                    val sha256 = if (computeHashes) runCatching { FileUtils.computeDigest(file, "SHA-256") }.getOrNull() else null
+                    // Compute MD5, SHA-1 and SHA-256 in a SINGLE streaming pass instead of reading the file 3 times!
+                    val (md5, sha1, sha256) = if (computeHashes) {
+                        runCatching {
+                            val dMd5 = java.security.MessageDigest.getInstance("MD5")
+                            val dSha1 = java.security.MessageDigest.getInstance("SHA-1")
+                            val dSha256 = java.security.MessageDigest.getInstance("SHA-256")
+                            val buf = ByteArray(65_536)
+                            file.inputStream().use { ins ->
+                                while (true) {
+                                    ensureActive()
+                                    val r = ins.read(buf)
+                                    if (r <= 0) break
+                                    dMd5.update(buf, 0, r)
+                                    dSha1.update(buf, 0, r)
+                                    dSha256.update(buf, 0, r)
+                                }
+                            }
+                            Triple(dMd5.digest().toHexString(), dSha1.digest().toHexString(), dSha256.digest().toHexString())
+                        }.getOrDefault(Triple(null, null, null))
+                    } else Triple(null, null, null)
                     _uiState.update { st ->
                         val cur = st.properties ?: return@update st
                         if (cur.item.path == item.path) {
@@ -2589,7 +2892,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateFtpSettings(port: Int, anonymous: Boolean, username: String, password: String, readOnly: Boolean) {
         viewModelScope.launch {
-            settingsRepo.updateFtpConfig(port, anonymous, username, password, readOnly)
+            settingsRepo.updateFtpConfig(port.coerceIn(1025, 65535), anonymous, username.ifBlank { "librecx" }, password, readOnly)
             emitMessage(app.getString(R.string.msg_ftp_config_saved))
         }
     }
@@ -2615,7 +2918,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanLan() {
-        viewModelScope.launch {
+        lanScanJob?.cancel()
+        lanScanJob = viewModelScope.launch {
             _uiState.update { it.copy(isScanningLan = true, discoveredHosts = emptyList()) }
             val hosts = remoteRepo.scanLocalNetwork()
             _uiState.update { it.copy(isScanningLan = false, discoveredHosts = hosts) }
@@ -2629,6 +2933,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         forceTextEditor: Boolean = false,
         overrideExternalMime: String? = null
     ) {
+        if (activeTransferJob?.isActive == true) return
         activeTransferJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(operationProgress = FileOperationProgress(app.getString(R.string.msg_opening_remote), item.name, 0, 1))
@@ -2640,7 +2945,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (existing.size > 15) {
                     existing.sortedBy { it.lastModified() }.take(existing.size - 10).forEach { runCatching { it.delete() } }
                 }
-                File(dir, item.name)
+                val safeName = IncomingContent.sanitizeFileName(item.name, fallback = "remote_file")
+                val target = File(dir, safeName)
+                check(target.canonicalPath.startsWith(dir.canonicalPath + File.separator)) {
+                    "Unsafe remote filename"
+                }
+                target
             }
             val res = remoteRepo.downloadRemoteFile(location, item.path, cacheFile)
             _uiState.update { it.copy(operationProgress = null) }
@@ -2809,7 +3119,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        remoteRepo.invalidateSmbPool()
+        // Do NOT call remoteRepo.invalidateSmbPool() here: remoteRepo is process-wide,
+        // and closing short-lived external activities (OpenWith/Picker/SaveTo) must not kill
+        // active SMB streams or transfers in MainActivity.
         super.onCleared()
     }
 

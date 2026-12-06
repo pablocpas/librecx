@@ -12,9 +12,16 @@ import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import org.librecx.explorer.MainActivity
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.FtpServerState
@@ -23,7 +30,13 @@ import java.io.File
 
 class FtpServerService : Service() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var startJob: Job? = null
+
+    @Volatile
     private var ftpServer: EmbeddedFtpServer? = null
+
+    @Volatile
     private var httpServer: EmbeddedHttpServer? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -31,7 +44,7 @@ class FtpServerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopServers()
+                stopServers(removeForeground = true)
                 stopSelf()
                 return START_NOT_STICKY
             }
@@ -47,9 +60,24 @@ class FtpServerService : Service() {
                 val rootPath = intent.getStringExtra(EXTRA_ROOT_PATH)
                     ?: Environment.getExternalStorageDirectory().absolutePath
                 startServer(mode, port, anonymous, username, password, readOnly, rootPath)
+                return START_NOT_STICKY
+            }
+
+            else -> {
+                // Null or unrecognized intent (e.g., process restart): never leave a zombie FGS without calling startForeground
+                stopSelf()
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
+    }
+
+    /**
+     * Required for Android 15+ (API 35+) `dataSync` foreground services:
+     * gracefully stop the server when the system 6-hour FGS quota expires instead of crashing with RemoteServiceException.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopServers(removeForeground = true)
+        stopSelf()
     }
 
     private fun startServer(
@@ -61,91 +89,120 @@ class FtpServerService : Service() {
         readOnly: Boolean,
         rootPath: String
     ) {
-        stopServers()
         createNotificationChannel()
 
-        // Immediately enter foreground before opening sockets so Android 12+ never throws ForegroundServiceDidNotStartInTimeException
+        // Immediately enter foreground on Main Thread before offloading socket bind to Dispatchers.IO
         val startingNotification = buildNotification(mode, getString(R.string.svc_starting_port, port))
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, startingNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, startingNotification)
-        }
-
-        val rootDir = File(rootPath)
-        val ip = EmbeddedFtpServer.getLocalIpv4Address()
-
         try {
-            val actualPort: Int
-            val url: String
-            if (mode == NetworkServerMode.HTTP) {
-                val http = EmbeddedHttpServer(
-                    rootDir = rootDir,
-                    port = port,
-                    anonymous = anonymous,
-                    username = username,
-                    password = password,
-                    readOnly = readOnly,
-                    onConnectionCountChanged = { count ->
-                        _state.value = _state.value.copy(activeConnections = count)
-                    }
-                )
-                http.start()
-                httpServer = http
-                actualPort = http.actualPort
-                url = "http://$ip:$actualPort"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, startingNotification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
             } else {
-                val ftp = EmbeddedFtpServer(
-                    rootDir = rootDir,
-                    port = port,
-                    anonymous = anonymous,
-                    username = username,
-                    password = password,
-                    readOnly = readOnly,
-                    onConnectionCountChanged = { count ->
-                        _state.value = _state.value.copy(activeConnections = count)
-                    }
-                )
-                ftp.start()
-                ftpServer = ftp
-                actualPort = ftp.actualPort
-                url = "ftp://$ip:$actualPort"
+                startForeground(NOTIFICATION_ID, startingNotification)
             }
-
-            _state.value = FtpServerState(
-                isRunning = true,
-                mode = mode,
-                url = url,
-                port = actualPort,
-                rootPath = rootPath,
-                activeConnections = 0,
-                errorMessage = null
-            )
-
-            val nm = getSystemService(NotificationManager::class.java)
-            nm?.notify(NOTIFICATION_ID, buildNotification(mode, url))
         } catch (e: Exception) {
             _state.value = FtpServerState(
                 isRunning = false,
                 mode = mode,
                 errorMessage = getString(R.string.svc_start_error, getString(mode.labelRes), e.message.orEmpty())
             )
-            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
+            return
+        }
+
+        startJob?.cancel()
+        startJob = serviceScope.launch {
+            stopServers(removeForeground = false)
+            val rootDir = File(rootPath)
+            val ip = EmbeddedFtpServer.getLocalIpv4Address()
+
+            try {
+                val actualPort: Int
+                val url: String
+                if (mode == NetworkServerMode.HTTP) {
+                    lateinit var http: EmbeddedHttpServer
+                    http = EmbeddedHttpServer(
+                        rootDir = rootDir,
+                        port = port,
+                        anonymous = anonymous,
+                        username = username,
+                        password = password,
+                        readOnly = readOnly,
+                        onConnectionCountChanged = { count ->
+                            if (httpServer === http) {
+                                _state.update { it.copy(activeConnections = count) }
+                            }
+                        }
+                    )
+                    http.start()
+                    httpServer = http
+                    actualPort = http.actualPort
+                    url = "http://$ip:$actualPort"
+                } else {
+                    lateinit var ftp: EmbeddedFtpServer
+                    ftp = EmbeddedFtpServer(
+                        rootDir = rootDir,
+                        port = port,
+                        anonymous = anonymous,
+                        username = username,
+                        password = password,
+                        readOnly = readOnly,
+                        onConnectionCountChanged = { count ->
+                            if (ftpServer === ftp) {
+                                _state.update { it.copy(activeConnections = count) }
+                            }
+                        }
+                    )
+                    ftp.start()
+                    ftpServer = ftp
+                    actualPort = ftp.actualPort
+                    url = "ftp://$ip:$actualPort"
+                }
+
+                _state.value = FtpServerState(
+                    isRunning = true,
+                    mode = mode,
+                    url = url,
+                    port = actualPort,
+                    rootPath = rootPath,
+                    activeConnections = 0,
+                    anonymous = anonymous,
+                    username = username,
+                    password = password,
+                    readOnly = readOnly,
+                    errorMessage = null
+                )
+
+                val nm = getSystemService(NotificationManager::class.java)
+                nm?.notify(NOTIFICATION_ID, buildNotification(mode, url))
+            } catch (e: Exception) {
+                _state.value = FtpServerState(
+                    isRunning = false,
+                    mode = mode,
+                    errorMessage = getString(R.string.svc_start_error, getString(mode.labelRes), e.message.orEmpty())
+                )
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
     }
 
-    private fun stopServers() {
-        ftpServer?.stop()
+    private fun stopServers(removeForeground: Boolean) {
+        val ftp = ftpServer
         ftpServer = null
-        httpServer?.stop()
+        ftp?.stop()
+        val http = httpServer
         httpServer = null
-        _state.value = FtpServerState(isRunning = false, mode = _state.value.mode)
-        stopForeground(STOP_FOREGROUND_REMOVE)
+        http?.stop()
+        _state.update { FtpServerState(isRunning = false, mode = it.mode) }
+        if (removeForeground) {
+            runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        }
     }
 
     override fun onDestroy() {
-        stopServers()
+        startJob?.cancel()
+        stopServers(removeForeground = true)
+        serviceScope.cancel()
         super.onDestroy()
     }
 
@@ -223,18 +280,29 @@ class FtpServerService : Service() {
                 putExtra(EXTRA_READ_ONLY, readOnly)
                 putExtra(EXTRA_ROOT_PATH, rootPath)
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { e ->
+                _state.update {
+                    it.copy(
+                        isRunning = false,
+                        mode = mode,
+                        errorMessage = context.getString(R.string.svc_start_error, context.getString(mode.labelRes), e.message.orEmpty())
+                    )
+                }
             }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, FtpServerService::class.java).apply {
-                action = ACTION_STOP
+            // stopService() is always safe from background contexts on Android 8+ (unlike startService)
+            runCatching {
+                context.stopService(Intent(context, FtpServerService::class.java))
             }
-            context.startService(intent)
+            _state.update { FtpServerState(isRunning = false, mode = it.mode) }
         }
     }
 }

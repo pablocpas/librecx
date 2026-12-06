@@ -94,7 +94,7 @@ Every release includes a matching `.sha256` file so you can verify integrity
 before installing:
 
 ```bash
-sha256sum -c LibreCX-0.4.0-release.apk.sha256
+sha256sum -c LibreCX-0.4.1-release.apk.sha256
 ```
 
 The app only requests permissions needed for the features you use: storage
@@ -113,7 +113,7 @@ With the Android SDK installed (JDK 17+ and API 37):
 
 ### Tests
 
-- `./gradlew testDebugUnitTest`: runs the 9 JVM test suites (49 tests covering
+- `./gradlew testDebugUnitTest`: runs the 10 JVM test suites (72 tests covering
   file operations, archives, recycle bin, storage analyzer, embedded FTP/HTTP
   servers, WebDAV/SMB parsing, performance, and Compose UI layout checks). Runs
   without an emulator.

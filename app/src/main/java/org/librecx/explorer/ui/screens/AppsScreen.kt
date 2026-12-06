@@ -144,8 +144,10 @@ fun AppsScreen(
     var selectedPackages by remember { mutableStateOf(setOf<String>()) }
     var detailSheetApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
 
-    // Sequential multi-app uninstall queue: launches Android's native uninstall prompt one after another cleanly!
-    var pendingUninstallQueue by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Sequential multi-app uninstall queue: survives rotation while Android's system uninstall dialog is open!
+    var pendingUninstallQueue by androidx.compose.runtime.saveable.rememberSaveable {
+        mutableStateOf<List<String>>(emptyList())
+    }
 
     val uninstallLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()

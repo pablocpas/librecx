@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.RestoreFromTrash
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -70,6 +71,7 @@ fun RecycleBinScreen(
     val supportsSystemTrash = remember { SystemTrashRepository.isSupported() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var showEmptyConfirm by remember { mutableStateOf(false) }
+    var pendingDeleteEntry by remember { mutableStateOf<TrashEntry?>(null) }
 
     val systemTrashTotalBytes = remember(systemTrashItems) { systemTrashItems.sumOf { it.sizeBytes } }
 
@@ -186,7 +188,7 @@ fun RecycleBinScreen(
                                     IconButton(onClick = { onRestore(entry) }) {
                                         Icon(Icons.Rounded.RestoreFromTrash, contentDescription = stringResource(R.string.action_restore), tint = MaterialTheme.colorScheme.primary)
                                     }
-                                    IconButton(onClick = { onDeletePermanently(entry) }) {
+                                    IconButton(onClick = { pendingDeleteEntry = entry }) {
                                         Icon(Icons.Rounded.DeleteForever, contentDescription = stringResource(R.string.action_delete_permanently), tint = MaterialTheme.colorScheme.error)
                                     }
                                 }
@@ -247,6 +249,26 @@ fun RecycleBinScreen(
                 }
             }
         }
+    }
+
+    pendingDeleteEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteEntry = null },
+            title = { Text(stringResource(R.string.action_delete_permanently)) },
+            text = { Text(entry.originalName) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteEntry = null
+                        onDeletePermanently(entry)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text(stringResource(R.string.action_delete_permanently)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteEntry = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
     }
 
     if (showEmptyConfirm) {

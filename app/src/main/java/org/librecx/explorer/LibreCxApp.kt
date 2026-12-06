@@ -1,6 +1,7 @@
 package org.librecx.explorer
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -14,6 +15,7 @@ import org.librecx.explorer.data.repository.LocalFileRepository
 import org.librecx.explorer.data.repository.RecycleBinRepository
 import org.librecx.explorer.data.repository.RemoteFileRepository
 import org.librecx.explorer.data.repository.StorageAnalyzerRepository
+import org.librecx.explorer.data.repository.ThumbnailMemoryCache
 import java.io.File
 
 /**
@@ -58,5 +60,17 @@ class LibreCxApp : Application(), SingletonImageLoader.Factory {
             }
             .crossfade(false)
             .build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            ThumbnailMemoryCache.clear()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        ThumbnailMemoryCache.clear()
     }
 }

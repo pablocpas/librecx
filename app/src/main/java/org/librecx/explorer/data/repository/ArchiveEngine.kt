@@ -1,8 +1,10 @@
 package org.librecx.explorer.data.repository
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import net.lingala.zip4j.ZipFile
+import net.lingala.zip4j.model.FileHeader
 import net.lingala.zip4j.model.ZipParameters
 import net.lingala.zip4j.model.enums.AesKeyStrength
 import net.lingala.zip4j.model.enums.EncryptionMethod
@@ -19,17 +21,20 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 
 /**
  * Multi-format archive engine with full CX File Explorer parity:
  * - ZIP (creation & extraction, including AES-256 / Standard password protection via zip4j)
  * - 7Z (browsing & extraction via Apache Commons Compress + Tukaani XZ/LZMA2)
  * - TAR, TAR.GZ / TGZ, TAR.BZ2, TAR.XZ, GZ, BZ2, XZ
- * - Built-in Zip Slip / Path Traversal protection on all archive formats.
+ * - Built-in Zip Slip / Symlink Escape / Zip Bomb protection and cooperative cancellation on all formats.
  */
 object ArchiveEngine {
 
     private val supportedArchiveExts = setOf("zip", "7z", "tar", "tgz", "gz", "bz2", "xz")
+    private const val MAX_EXTRACTED_ENTRIES = 100_000
+    private const val MAX_EXTRACTED_BYTES = 16L * 1024L * 1024L * 1024L // 16 GB safety ceiling
 
     fun isSupportedArchive(name: String): Boolean {
         val lower = name.lowercase(Locale.ROOT)
@@ -44,16 +49,14 @@ object ArchiveEngine {
         destinationZip: File,
         password: String? = null
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
+            val validSources = sources.filter { it.exists() }
+            require(validSources.isNotEmpty()) { "No hay archivos válidos para comprimir" }
+            val parent = destinationZip.parentFile ?: File(".")
             val target = if (destinationZip.exists()) {
-                FileUtils.uniqueTargetFile(destinationZip.parentFile!!, destinationZip.name)
+                FileUtils.uniqueTargetFile(parent, destinationZip.name)
             } else {
                 destinationZip
-            }
-            val zipFile = if (!password.isNullOrEmpty()) {
-                ZipFile(target, password.toCharArray())
-            } else {
-                ZipFile(target)
             }
             val params = ZipParameters().apply {
                 if (!password.isNullOrEmpty()) {
@@ -62,13 +65,21 @@ object ArchiveEngine {
                     aesKeyStrength = AesKeyStrength.KEY_STRENGTH_256
                 }
             }
-            for (source in sources) {
-                if (!source.exists()) continue
-                if (source.isDirectory) {
-                    zipFile.addFolder(source, params)
-                } else {
-                    zipFile.addFile(source, params)
+            try {
+                val zf = if (!password.isNullOrEmpty()) ZipFile(target, password.toCharArray()) else ZipFile(target)
+                zf.use { zipFile ->
+                    for (source in validSources) {
+                        coroutineContext.ensureActive()
+                        if (source.isDirectory) {
+                            zipFile.addFolder(source, params)
+                        } else {
+                            zipFile.addFile(source, params)
+                        }
+                    }
                 }
+            } catch (t: Throwable) {
+                runCatching { target.delete() }
+                throw t
             }
             target
         }
@@ -76,19 +87,21 @@ object ArchiveEngine {
 
     suspend fun listEntries(archiveFile: File, password: String? = null): Result<List<ArchiveEntryInfo>> =
         withContext(Dispatchers.IO) {
-            runCatching {
+            FileUtils.runCatchingCancellable {
                 val lower = archiveFile.name.lowercase(Locale.ROOT)
                 when {
                     lower.endsWith(".zip") -> {
                         val zf = if (!password.isNullOrEmpty()) ZipFile(archiveFile, password.toCharArray()) else ZipFile(archiveFile)
-                        zf.fileHeaders.map { h ->
-                            ArchiveEntryInfo(
-                                name = h.fileName,
-                                isDirectory = h.isDirectory,
-                                size = h.uncompressedSize.coerceAtLeast(0L),
-                                compressedSize = h.compressedSize.coerceAtLeast(0L),
-                                isEncrypted = h.isEncrypted
-                            )
+                        zf.use { zip ->
+                            zip.fileHeaders.map { h ->
+                                ArchiveEntryInfo(
+                                    name = h.fileName.orEmpty(),
+                                    isDirectory = h.isDirectory,
+                                    size = h.uncompressedSize.coerceAtLeast(0L),
+                                    compressedSize = h.compressedSize.coerceAtLeast(0L),
+                                    isEncrypted = h.isEncrypted
+                                )
+                            }
                         }
                     }
 
@@ -96,9 +109,10 @@ object ArchiveEngine {
                         val builder = SevenZFile.builder().setFile(archiveFile)
                         if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
                         builder.get().use { sz ->
-                            sz.entries.map { e ->
+                            sz.entries.mapNotNull { e ->
+                                val name = e.name ?: return@mapNotNull null
                                 ArchiveEntryInfo(
-                                    name = e.name,
+                                    name = name,
                                     isDirectory = e.isDirectory,
                                     size = e.size.coerceAtLeast(0L),
                                     compressedSize = 0L
@@ -113,9 +127,10 @@ object ArchiveEngine {
                         openTarStream(archiveFile, lower).use { tar ->
                             var entry = tar.nextEntry
                             while (entry != null) {
+                                coroutineContext.ensureActive()
                                 list.add(
                                     ArchiveEntryInfo(
-                                        name = entry.name,
+                                        name = entry.name.orEmpty(),
                                         isDirectory = entry.isDirectory,
                                         size = entry.size.coerceAtLeast(0L),
                                         compressedSize = 0L
@@ -139,7 +154,7 @@ object ArchiveEngine {
                     }
 
                     else -> error("Formato de archivo no soportado: ${archiveFile.name}")
-                }.sortedWith(compareByDescending<ArchiveEntryInfo> { it.isDirectory }.thenBy { it.name.lowercase() })
+                }.sortedWith(compareByDescending<ArchiveEntryInfo> { it.isDirectory }.thenBy { it.name.lowercase(Locale.ROOT) })
             }
         }
 
@@ -148,19 +163,51 @@ object ArchiveEngine {
         destinationDir: File,
         password: String? = null
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             if (!destinationDir.exists()) destinationDir.mkdirs()
             val canonicalDest = destinationDir.canonicalPath
             val lower = archiveFile.name.lowercase(Locale.ROOT)
+            val copyBuf = ByteArray(65_536)
+            var totalExtractedBytes = 0L
+            var totalEntries = 0
+
+            suspend fun copyBounded(input: InputStream, outputFile: File) {
+                outputFile.parentFile?.mkdirs()
+                BufferedOutputStream(FileOutputStream(outputFile)).use { bos ->
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val read = input.read(copyBuf)
+                        if (read <= 0) break
+                        totalExtractedBytes += read
+                        check(totalExtractedBytes <= MAX_EXTRACTED_BYTES) {
+                            "El archivo excede el límite seguro de descompresión"
+                        }
+                        bos.write(copyBuf, 0, read)
+                    }
+                }
+            }
 
             when {
                 lower.endsWith(".zip") -> {
                     val zf = if (!password.isNullOrEmpty()) ZipFile(archiveFile, password.toCharArray()) else ZipFile(archiveFile)
-                    // Verify every header against Zip Slip before extracting
-                    for (header in zf.fileHeaders) {
-                        verifySafeTarget(destinationDir, canonicalDest, header.fileName)
+                    zf.use { zip ->
+                        for (header in zip.fileHeaders) {
+                            coroutineContext.ensureActive()
+                            totalEntries++
+                            check(totalEntries <= MAX_EXTRACTED_ENTRIES) { "Demasiadas entradas en el archivo" }
+                            // Skip symlink entries to prevent two-stage Zip Slip escapes
+                            if (isZipSymlink(header)) continue
+                            val entryName = header.fileName ?: continue
+                            val outFile = verifySafeTarget(destinationDir, canonicalDest, entryName)
+                            if (header.isDirectory) {
+                                outFile.mkdirs()
+                            } else {
+                                zip.getInputStream(header).use { zis ->
+                                    copyBounded(zis, outFile)
+                                }
+                            }
+                        }
                     }
-                    zf.extractAll(destinationDir.absolutePath)
                 }
 
                 lower.endsWith(".7z") -> {
@@ -169,17 +216,27 @@ object ArchiveEngine {
                     builder.get().use { sz ->
                         var entry = sz.nextEntry
                         while (entry != null) {
-                            val outFile = verifySafeTarget(destinationDir, canonicalDest, entry.name)
-                            if (entry.isDirectory) {
-                                outFile.mkdirs()
-                            } else {
-                                outFile.parentFile?.mkdirs()
-                                BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                                    val buf = ByteArray(8192)
-                                    while (true) {
-                                        val r = sz.read(buf)
-                                        if (r <= 0) break
-                                        bos.write(buf, 0, r)
+                            coroutineContext.ensureActive()
+                            totalEntries++
+                            check(totalEntries <= MAX_EXTRACTED_ENTRIES) { "Demasiadas entradas en el archivo" }
+                            val entryName = entry.name
+                            if (!entryName.isNullOrBlank()) {
+                                val outFile = verifySafeTarget(destinationDir, canonicalDest, entryName)
+                                if (entry.isDirectory) {
+                                    outFile.mkdirs()
+                                } else {
+                                    outFile.parentFile?.mkdirs()
+                                    BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
+                                        while (true) {
+                                            coroutineContext.ensureActive()
+                                            val r = sz.read(copyBuf)
+                                            if (r <= 0) break
+                                            totalExtractedBytes += r
+                                            check(totalExtractedBytes <= MAX_EXTRACTED_BYTES) {
+                                                "El archivo excede el límite seguro de descompresión"
+                                            }
+                                            bos.write(copyBuf, 0, r)
+                                        }
                                     }
                                 }
                             }
@@ -193,13 +250,21 @@ object ArchiveEngine {
                     openTarStream(archiveFile, lower).use { tar ->
                         var entry = tar.nextEntry
                         while (entry != null) {
-                            val outFile = verifySafeTarget(destinationDir, canonicalDest, entry.name)
-                            if (entry.isDirectory) {
-                                outFile.mkdirs()
-                            } else {
-                                outFile.parentFile?.mkdirs()
-                                BufferedOutputStream(FileOutputStream(outFile)).use { bos ->
-                                    tar.copyTo(bos)
+                            coroutineContext.ensureActive()
+                            totalEntries++
+                            check(totalEntries <= MAX_EXTRACTED_ENTRIES) { "Demasiadas entradas en el archivo" }
+                            // Skip symlinks, hard links, device nodes and FIFOs
+                            if (!entry.isDirectory && !entry.isFile) {
+                                entry = tar.nextEntry
+                                continue
+                            }
+                            val entryName = entry.name
+                            if (!entryName.isNullOrBlank()) {
+                                val outFile = verifySafeTarget(destinationDir, canonicalDest, entryName)
+                                if (entry.isDirectory) {
+                                    outFile.mkdirs()
+                                } else {
+                                    copyBounded(tar, outFile)
                                 }
                             }
                             entry = tar.nextEntry
@@ -207,20 +272,26 @@ object ArchiveEngine {
                     }
                 }
 
-                lower.endsWith(".gz") -> extractSingleCompressed(
-                    GzipCompressorInputStream(BufferedInputStream(FileInputStream(archiveFile))),
-                    File(destinationDir, archiveFile.nameWithoutExtension)
-                )
+                lower.endsWith(".gz") -> {
+                    val outFile = verifySafeTarget(destinationDir, canonicalDest, archiveFile.nameWithoutExtension)
+                    openSingleCompressor(archiveFile) { GzipCompressorInputStream(it, true) }.use { ins ->
+                        copyBounded(ins, outFile)
+                    }
+                }
 
-                lower.endsWith(".bz2") -> extractSingleCompressed(
-                    BZip2CompressorInputStream(BufferedInputStream(FileInputStream(archiveFile))),
-                    File(destinationDir, archiveFile.nameWithoutExtension)
-                )
+                lower.endsWith(".bz2") -> {
+                    val outFile = verifySafeTarget(destinationDir, canonicalDest, archiveFile.nameWithoutExtension)
+                    openSingleCompressor(archiveFile) { BZip2CompressorInputStream(it, true) }.use { ins ->
+                        copyBounded(ins, outFile)
+                    }
+                }
 
-                lower.endsWith(".xz") -> extractSingleCompressed(
-                    XZCompressorInputStream(BufferedInputStream(FileInputStream(archiveFile))),
-                    File(destinationDir, archiveFile.nameWithoutExtension)
-                )
+                lower.endsWith(".xz") -> {
+                    val outFile = verifySafeTarget(destinationDir, canonicalDest, archiveFile.nameWithoutExtension)
+                    openSingleCompressor(archiveFile) { XZCompressorInputStream(it, true) }.use { ins ->
+                        copyBounded(ins, outFile)
+                    }
+                }
 
                 else -> error("Formato de archivo no soportado: ${archiveFile.name}")
             }
@@ -228,30 +299,50 @@ object ArchiveEngine {
         }
     }
 
-    private fun extractSingleCompressed(input: InputStream, outputFile: File) {
-        input.use { ins ->
-            outputFile.parentFile?.mkdirs()
-            BufferedOutputStream(FileOutputStream(outputFile)).use { bos ->
-                ins.copyTo(bos)
-            }
+    private fun isZipSymlink(header: FileHeader): Boolean {
+        val extAttr = header.externalFileAttributes ?: return false
+        if (extAttr.size < 4) return false
+        val unixMode = ((extAttr[3].toInt() and 0xFF) shl 8) or (extAttr[2].toInt() and 0xFF)
+        return (unixMode and 0xF000) == 0xA000
+    }
+
+    private fun openSingleCompressor(file: File, wrap: (InputStream) -> InputStream): InputStream {
+        val raw = BufferedInputStream(FileInputStream(file))
+        return try {
+            wrap(raw)
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
         }
     }
 
     private fun openTarStream(file: File, lowerName: String): TarArchiveInputStream {
         val raw = BufferedInputStream(FileInputStream(file))
-        val decompressed: InputStream = when {
-            lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") -> GzipCompressorInputStream(raw)
-            lowerName.endsWith(".tar.bz2") -> BZip2CompressorInputStream(raw)
-            lowerName.endsWith(".tar.xz") -> XZCompressorInputStream(raw)
-            else -> raw
+        return try {
+            val decompressed: InputStream = when {
+                lowerName.endsWith(".tar.gz") || lowerName.endsWith(".tgz") -> GzipCompressorInputStream(raw, true)
+                lowerName.endsWith(".tar.bz2") -> BZip2CompressorInputStream(raw, true)
+                lowerName.endsWith(".tar.xz") -> XZCompressorInputStream(raw, true)
+                else -> raw
+            }
+            TarArchiveInputStream(decompressed)
+        } catch (t: Throwable) {
+            runCatching { raw.close() }
+            throw t
         }
-        return TarArchiveInputStream(decompressed)
     }
 
     private fun verifySafeTarget(destDir: File, canonicalDest: String, entryName: String): File {
-        val outFile = File(destDir, entryName)
+        val normalized = entryName.replace('\\', '/')
+        check(!normalized.contains('\u0000')) { "Entrada insegura detectada (Zip Slip): $entryName" }
+        val segments = normalized.split('/')
+        check(segments.none { it == ".." }) { "Entrada insegura detectada (Zip Slip): $entryName" }
+        val cleanRelative = normalized.trimStart('/')
+        check(cleanRelative.isNotBlank() && cleanRelative != ".") { "Entrada insegura detectada (Zip Slip): $entryName" }
+        val outFile = File(destDir, cleanRelative)
         val canonicalOut = outFile.canonicalPath
-        check(canonicalOut == canonicalDest || canonicalOut.startsWith(canonicalDest + File.separator)) {
+        val destPrefix = if (canonicalDest == File.separator) File.separator else canonicalDest + File.separator
+        check(canonicalOut == canonicalDest || canonicalOut.startsWith(destPrefix)) {
             "Entrada insegura detectada (Zip Slip): $entryName"
         }
         return outFile

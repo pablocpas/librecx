@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
@@ -132,6 +133,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -393,23 +396,24 @@ fun CxPathBar(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
-    LaunchedEffect(path) {
-        scrollState.scrollTo(scrollState.maxValue)
+    LaunchedEffect(path, scrollState.maxValue) {
+        scrollState.animateScrollTo(scrollState.maxValue)
     }
     val segments = remember(path, rootPath, rootLabel) {
         val list = mutableListOf<Pair<String, String>>()
-        if (path.startsWith(rootPath)) {
+        val normalizedRoot = rootPath.trimEnd('/')
+        if (normalizedRoot.isNotEmpty() && (path == normalizedRoot || path.startsWith("$normalizedRoot/"))) {
             list.add(rootLabel to rootPath)
-            val relative = path.removePrefix(rootPath).trim('/')
+            val relative = path.removePrefix(normalizedRoot).trim('/')
             if (relative.isNotEmpty()) {
-                var acc = rootPath.trimEnd('/')
+                var acc = normalizedRoot
                 for (part in relative.split('/')) {
                     acc = "$acc/$part"
                     list.add(part to acc)
                 }
             }
         } else {
-            list.add("/" to "/")
+            list.add(rootLabel.ifBlank { "/" } to "/")
             var acc = ""
             for (part in path.trim('/').split('/').filter { it.isNotBlank() }) {
                 acc = "$acc/$part"
@@ -1752,6 +1756,11 @@ fun CxCompressDialog(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text(stringResource(R.string.net_password)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false
+                        ),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -2016,13 +2025,18 @@ fun ArchivePreviewDialog(
                         value = password,
                         onValueChange = { password = it },
                         label = { Text(stringResource(R.string.archive_password_hint)) },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrectEnabled = false
+                        ),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 LazyColumn(modifier = Modifier.height(240.dp)) {
-                    items(state.entries) { entry ->
+                    items(state.entries, key = { "${it.name}:${it.isDirectory}" }) { entry ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically

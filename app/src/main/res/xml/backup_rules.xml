@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude DataStore file containing Android Keystore-encrypted credentials -->
+    <exclude domain="file" path="datastore/librecx_settings.preferences_pb" />
+</full-backup-content>

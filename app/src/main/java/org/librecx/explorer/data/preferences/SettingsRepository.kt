@@ -2,13 +2,17 @@ package org.librecx.explorer.data.preferences
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 import org.librecx.explorer.data.model.AppSettings
@@ -19,8 +23,12 @@ import org.librecx.explorer.data.model.SortField
 import org.librecx.explorer.data.model.SortOrder
 import org.librecx.explorer.data.model.ThemeMode
 import org.librecx.explorer.data.model.ViewMode
+import java.io.IOException
 
-private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "librecx_settings")
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "librecx_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class SettingsRepository(private val context: Context) {
 
@@ -61,75 +69,146 @@ class SettingsRepository(private val context: Context) {
         val PLAYBACK_POSITIONS = stringPreferencesKey("playback_positions_json")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.dataStore.data.map { prefs ->
+    private val safeData: Flow<Preferences> = context.dataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
+    // Distinct raw settings snapshot prevents unrelated writes (e.g. playbackPositions)
+    // from re-triggering Keystore decryption or downstream Compose recompositions.
+    private data class RawSettingsSnapshot(
+        val themeMode: String?,
+        val dynamicColor: Boolean?,
+        val viewMode: String?,
+        val gridColumns: Int?,
+        val hideGridFilename: Boolean?,
+        val showThumbnails: Boolean?,
+        val sortField: String?,
+        val sortOrder: String?,
+        val showHidden: Boolean?,
+        val useRecycleBin: Boolean?,
+        val showRecycleConfirm: Boolean?,
+        val foldersFirst: Boolean?,
+        val useInternalImage: Boolean?,
+        val useInternalVideo: Boolean?,
+        val useInternalMusic: Boolean?,
+        val useInternalText: Boolean?,
+        val textWordWrap: Boolean?,
+        val textLineNumbers: Boolean?,
+        val textFontSize: Int?,
+        val ftpPort: Int?,
+        val ftpAnonymous: Boolean?,
+        val ftpUsername: String?,
+        val ftpPasswordRaw: String?,
+        val ftpReadOnly: Boolean?
+    )
+
+    val settingsFlow: Flow<AppSettings> = safeData.map { prefs ->
+        RawSettingsSnapshot(
+            themeMode = prefs[Keys.THEME_MODE],
+            dynamicColor = prefs[Keys.DYNAMIC_COLOR],
+            viewMode = prefs[Keys.VIEW_MODE],
+            gridColumns = prefs[Keys.GRID_COLUMNS],
+            hideGridFilename = prefs[Keys.HIDE_GRID_FILENAME],
+            showThumbnails = prefs[Keys.SHOW_THUMBNAILS],
+            sortField = prefs[Keys.SORT_FIELD],
+            sortOrder = prefs[Keys.SORT_ORDER],
+            showHidden = prefs[Keys.SHOW_HIDDEN],
+            useRecycleBin = prefs[Keys.USE_RECYCLE_BIN],
+            showRecycleConfirm = prefs[Keys.SHOW_RECYCLE_CONFIRM],
+            foldersFirst = prefs[Keys.FOLDERS_FIRST],
+            useInternalImage = prefs[Keys.USE_INTERNAL_IMAGE],
+            useInternalVideo = prefs[Keys.USE_INTERNAL_VIDEO],
+            useInternalMusic = prefs[Keys.USE_INTERNAL_MUSIC],
+            useInternalText = prefs[Keys.USE_INTERNAL_TEXT],
+            textWordWrap = prefs[Keys.TEXT_WORD_WRAP],
+            textLineNumbers = prefs[Keys.TEXT_LINE_NUMBERS],
+            textFontSize = prefs[Keys.TEXT_FONT_SIZE],
+            ftpPort = prefs[Keys.FTP_PORT],
+            ftpAnonymous = prefs[Keys.FTP_ANONYMOUS],
+            ftpUsername = prefs[Keys.FTP_USERNAME],
+            ftpPasswordRaw = prefs[Keys.FTP_PASSWORD],
+            ftpReadOnly = prefs[Keys.FTP_READ_ONLY]
+        )
+    }.distinctUntilChanged().map { snap ->
         AppSettings(
-            themeMode = prefs[Keys.THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
+            themeMode = snap.themeMode?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
-            dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
-            viewMode = prefs[Keys.VIEW_MODE]?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() }
+            dynamicColor = snap.dynamicColor ?: true,
+            viewMode = snap.viewMode?.let { runCatching { ViewMode.valueOf(it) }.getOrNull() }
                 ?: ViewMode.LIST,
-            gridColumns = (prefs[Keys.GRID_COLUMNS] ?: 3).coerceIn(2, 4),
-            hideGridFilename = prefs[Keys.HIDE_GRID_FILENAME] ?: false,
-            showThumbnails = prefs[Keys.SHOW_THUMBNAILS] ?: true,
-            sortField = prefs[Keys.SORT_FIELD]?.let { runCatching { SortField.valueOf(it) }.getOrNull() }
+            gridColumns = (snap.gridColumns ?: 3).coerceIn(2, 4),
+            hideGridFilename = snap.hideGridFilename ?: false,
+            showThumbnails = snap.showThumbnails ?: true,
+            sortField = snap.sortField?.let { runCatching { SortField.valueOf(it) }.getOrNull() }
                 ?: SortField.NAME,
-            sortOrder = prefs[Keys.SORT_ORDER]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() }
+            sortOrder = snap.sortOrder?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() }
                 ?: SortOrder.ASCENDING,
-            showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
-            useRecycleBin = prefs[Keys.USE_RECYCLE_BIN] ?: true,
-            showRecycleConfirmation = prefs[Keys.SHOW_RECYCLE_CONFIRM] ?: true,
-            foldersFirst = prefs[Keys.FOLDERS_FIRST] ?: true,
-            useInternalImageViewer = prefs[Keys.USE_INTERNAL_IMAGE] ?: true,
-            useInternalVideoPlayer = prefs[Keys.USE_INTERNAL_VIDEO] ?: true,
-            useInternalMusicPlayer = prefs[Keys.USE_INTERNAL_MUSIC] ?: true,
-            useInternalTextEditor = prefs[Keys.USE_INTERNAL_TEXT] ?: true,
-            textEditorWordWrap = prefs[Keys.TEXT_WORD_WRAP] ?: true,
-            textEditorLineNumbers = prefs[Keys.TEXT_LINE_NUMBERS] ?: true,
-            textEditorFontSize = (prefs[Keys.TEXT_FONT_SIZE] ?: 14).coerceIn(10, 24),
-            ftpPort = prefs[Keys.FTP_PORT] ?: 2121,
-            ftpAnonymous = prefs[Keys.FTP_ANONYMOUS] ?: true,
-            ftpUsername = prefs[Keys.FTP_USERNAME] ?: "librecx",
-            ftpPassword = SecretCipher.decrypt(prefs[Keys.FTP_PASSWORD] ?: "1234"),
-            ftpReadOnly = prefs[Keys.FTP_READ_ONLY] ?: false
+            showHiddenFiles = snap.showHidden ?: false,
+            useRecycleBin = snap.useRecycleBin ?: true,
+            showRecycleConfirmation = snap.showRecycleConfirm ?: true,
+            foldersFirst = snap.foldersFirst ?: true,
+            useInternalImageViewer = snap.useInternalImage ?: true,
+            useInternalVideoPlayer = snap.useInternalVideo ?: true,
+            useInternalMusicPlayer = snap.useInternalMusic ?: true,
+            useInternalTextEditor = snap.useInternalText ?: true,
+            textEditorWordWrap = snap.textWordWrap ?: true,
+            textEditorLineNumbers = snap.textLineNumbers ?: true,
+            textEditorFontSize = (snap.textFontSize ?: 14).coerceIn(10, 24),
+            ftpPort = (snap.ftpPort ?: 2121).coerceIn(1025, 65535),
+            ftpAnonymous = snap.ftpAnonymous ?: true,
+            ftpUsername = snap.ftpUsername ?: "librecx",
+            ftpPassword = SecretCipher.decrypt(snap.ftpPasswordRaw ?: "1234"),
+            ftpReadOnly = snap.ftpReadOnly ?: false
         )
     }
 
-    val recentPathsFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
-        prefs[Keys.RECENT_PATHS]?.let { raw ->
-            runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
-        } ?: emptyList()
-    }
+    val recentPathsFlow: Flow<List<String>> = safeData
+        .map { it[Keys.RECENT_PATHS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrDefault(emptyList()) }
+                ?: emptyList()
+        }
 
-    val bookmarksFlow: Flow<List<BookmarkItem>> = context.dataStore.data.map { prefs ->
-        prefs[Keys.BOOKMARKS]?.let { raw ->
-            runCatching { json.decodeFromString<List<BookmarkItem>>(raw) }.getOrDefault(emptyList())
-        } ?: emptyList()
-    }
+    val bookmarksFlow: Flow<List<BookmarkItem>> = safeData
+        .map { it[Keys.BOOKMARKS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let { runCatching { json.decodeFromString<List<BookmarkItem>>(it) }.getOrDefault(emptyList()) }
+                ?: emptyList()
+        }
 
-    val networkLocationsFlow: Flow<List<NetworkLocation>> = context.dataStore.data.map { prefs ->
-        prefs[Keys.NETWORK_LOCATIONS]?.let { raw ->
-            runCatching {
-                json.decodeFromString<List<NetworkLocation>>(raw).map { loc ->
-                    loc.copy(
-                        password = SecretCipher.decrypt(loc.password),
-                        privateKeyPassphrase = SecretCipher.decrypt(loc.privateKeyPassphrase)
-                    )
-                }
-            }.getOrDefault(emptyList())
-        } ?: emptyList()
-    }
+    val networkLocationsFlow: Flow<List<NetworkLocation>> = safeData
+        .map { it[Keys.NETWORK_LOCATIONS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let {
+                runCatching {
+                    json.decodeFromString<List<NetworkLocation>>(it).map { loc ->
+                        loc.copy(
+                            password = SecretCipher.decrypt(loc.password),
+                            privateKeyPassphrase = SecretCipher.decrypt(loc.privateKeyPassphrase)
+                        )
+                    }
+                }.getOrDefault(emptyList())
+            } ?: emptyList()
+        }
 
-    val folderViewPrefsFlow: Flow<Map<String, FolderViewPref>> = context.dataStore.data.map { prefs ->
-        prefs[Keys.FOLDER_VIEW_PREFS]?.let { raw ->
-            runCatching { json.decodeFromString<Map<String, FolderViewPref>>(raw) }.getOrDefault(emptyMap())
-        } ?: emptyMap()
-    }
+    val folderViewPrefsFlow: Flow<Map<String, FolderViewPref>> = safeData
+        .map { it[Keys.FOLDER_VIEW_PREFS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let { runCatching { json.decodeFromString<Map<String, FolderViewPref>>(it) }.getOrDefault(emptyMap()) }
+                ?: emptyMap()
+        }
 
-    val playbackPositionsFlow: Flow<Map<String, Long>> = context.dataStore.data.map { prefs ->
-        prefs[Keys.PLAYBACK_POSITIONS]?.let { raw ->
-            runCatching { json.decodeFromString<Map<String, Long>>(raw) }.getOrDefault(emptyMap())
-        } ?: emptyMap()
-    }
+    val playbackPositionsFlow: Flow<Map<String, Long>> = safeData
+        .map { it[Keys.PLAYBACK_POSITIONS] }
+        .distinctUntilChanged()
+        .map { raw ->
+            raw?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrDefault(emptyMap()) }
+                ?: emptyMap()
+        }
 
     suspend fun updateThemeMode(mode: ThemeMode) = context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
     suspend fun updateDynamicColor(enabled: Boolean) = context.dataStore.edit { it[Keys.DYNAMIC_COLOR] = enabled }
@@ -188,9 +267,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun toggleBookmark(bookmark: BookmarkItem) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.BOOKMARKS]?.let {
-                runCatching { json.decodeFromString<List<BookmarkItem>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
+            val raw = prefs[Keys.BOOKMARKS]
+            val current = if (raw == null) emptyList() else {
+                runCatching { json.decodeFromString<List<BookmarkItem>>(raw) }.getOrElse { return@edit }
+            }
             val exists = current.any { it.path == bookmark.path }
             val updated = if (exists) {
                 current.filterNot { it.path == bookmark.path }
@@ -207,9 +287,10 @@ class SettingsRepository(private val context: Context) {
             privateKeyPassphrase = SecretCipher.encrypt(location.privateKeyPassphrase)
         )
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.NETWORK_LOCATIONS]?.let {
-                runCatching { json.decodeFromString<List<NetworkLocation>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
+            val raw = prefs[Keys.NETWORK_LOCATIONS]
+            val current = if (raw == null) emptyList() else {
+                runCatching { json.decodeFromString<List<NetworkLocation>>(raw) }.getOrElse { return@edit }
+            }
             val updated = current.filterNot { it.id == secured.id } + secured
             prefs[Keys.NETWORK_LOCATIONS] = json.encodeToString(updated)
         }
@@ -217,9 +298,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun deleteNetworkLocation(id: String) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.NETWORK_LOCATIONS]?.let {
-                runCatching { json.decodeFromString<List<NetworkLocation>>(it) }.getOrDefault(emptyList())
-            } ?: emptyList()
+            val raw = prefs[Keys.NETWORK_LOCATIONS]
+            val current = if (raw == null) emptyList() else {
+                runCatching { json.decodeFromString<List<NetworkLocation>>(raw) }.getOrElse { return@edit }
+            }
             val updated = current.filterNot { it.id == id }
             prefs[Keys.NETWORK_LOCATIONS] = json.encodeToString(updated)
         }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
@@ -107,7 +108,8 @@ class RemoteFileRepository {
         val connection: Connection,
         val session: Session,
         val shares: ConcurrentHashMap<String, DiskShare> = ConcurrentHashMap(),
-        @Volatile var lastUsedMs: Long = System.currentTimeMillis()
+        @Volatile var lastUsedMs: Long = System.currentTimeMillis(),
+        val activeStreams: java.util.concurrent.atomic.AtomicInteger = java.util.concurrent.atomic.AtomicInteger(0)
     ) {
         fun isHealthy(): Boolean =
             runCatching { connection.isConnected }.getOrDefault(false)
@@ -143,8 +145,10 @@ class RemoteFileRepository {
         val sig = smbSignature(location)
         val now = System.currentTimeMillis()
         synchronized(smbPoolLock) {
-            // Evict idle connections (> 90s)
-            val staleKeys = smbPool.entries.filter { now - it.value.lastUsedMs > 90_000L }.map { it.key }
+            // Evict idle connections (> 90s) that have NO active media streams reading from them
+            val staleKeys = smbPool.entries
+                .filter { it.value.activeStreams.get() <= 0 && now - it.value.lastUsedMs > 90_000L }
+                .map { it.key }
             staleKeys.forEach { k -> smbPool.remove(k)?.closeQuietly() }
 
             val existing = smbPool[poolKey]
@@ -181,17 +185,19 @@ class RemoteFileRepository {
         .writeTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    private fun httpClientFor(location: NetworkLocation): OkHttpClient {
-        if (!location.acceptSelfSigned) return defaultHttpClient
+    private val trustAllHttpClient: OkHttpClient by lazy {
         val trustAll = trustAllManager()
         val sslContext = SSLContext.getInstance("TLS").apply {
             init(null, arrayOf<TrustManager>(trustAll), SecureRandom())
         }
-        return defaultHttpClient.newBuilder()
+        defaultHttpClient.newBuilder()
             .sslSocketFactory(sslContext.socketFactory, trustAll)
             .hostnameVerifier { _, _ -> true }
             .build()
     }
+
+    private fun httpClientFor(location: NetworkLocation): OkHttpClient =
+        if (location.acceptSelfSigned) trustAllHttpClient else defaultHttpClient
 
     private fun trustAllManager(): X509TrustManager = object : X509TrustManager {
         override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
@@ -203,7 +209,7 @@ class RemoteFileRepository {
         location: NetworkLocation,
         remotePath: String = location.basePath
     ): Result<List<FileItem>> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             when (location.protocol) {
                 NetworkProtocol.SMB -> listSmbDirectory(location, remotePath)
                 NetworkProtocol.SFTP -> listSftpDirectory(location, remotePath)
@@ -219,16 +225,21 @@ class RemoteFileRepository {
         remotePath: String,
         destinationFile: File
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             destinationFile.parentFile?.mkdirs()
-            when (location.protocol) {
-                NetworkProtocol.SMB -> downloadSmbFile(location, remotePath, destinationFile)
-                NetworkProtocol.SFTP -> downloadSftpFile(location, remotePath, destinationFile)
-                NetworkProtocol.FTP, NetworkProtocol.FTPS -> downloadFtpFile(location, remotePath, destinationFile)
-                NetworkProtocol.WEBDAV -> downloadWebDavFile(location, remotePath, destinationFile)
-                NetworkProtocol.SAF_CLOUD -> error("Operación no soportada para SAF")
+            try {
+                when (location.protocol) {
+                    NetworkProtocol.SMB -> downloadSmbFile(location, remotePath, destinationFile)
+                    NetworkProtocol.SFTP -> downloadSftpFile(location, remotePath, destinationFile)
+                    NetworkProtocol.FTP, NetworkProtocol.FTPS -> downloadFtpFile(location, remotePath, destinationFile)
+                    NetworkProtocol.WEBDAV -> downloadWebDavFile(location, remotePath, destinationFile)
+                    NetworkProtocol.SAF_CLOUD -> error("Operación no soportada para SAF")
+                }
+                destinationFile
+            } catch (t: Throwable) {
+                runCatching { destinationFile.delete() }
+                throw t
             }
-            destinationFile
         }
     }
 
@@ -237,7 +248,7 @@ class RemoteFileRepository {
         remoteDir: String,
         localFile: File
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             when (location.protocol) {
                 NetworkProtocol.SMB -> uploadSmbFile(location, remoteDir, localFile)
                 NetworkProtocol.SFTP -> uploadSftpFile(location, remoteDir, localFile)
@@ -253,8 +264,19 @@ class RemoteFileRepository {
         parentRemotePath: String,
         folderName: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val full = joinRemotePath(parentRemotePath, folderName)
+        FileUtils.runCatchingCancellable {
+            val cleanName = folderName.trim()
+            require(
+                cleanName.isNotEmpty() &&
+                    cleanName != "." &&
+                    cleanName != ".." &&
+                    !cleanName.contains('/') &&
+                    !cleanName.contains('\\') &&
+                    !cleanName.contains('\r') &&
+                    !cleanName.contains('\n') &&
+                    !cleanName.contains('\u0000')
+            ) { "Nombre de carpeta no válido" }
+            val full = joinRemotePath(parentRemotePath, cleanName)
             when (location.protocol) {
                 NetworkProtocol.SMB -> {
                     val (shareName, smbRel) = resolveSmbShareAndRelPath(location, full)
@@ -287,7 +309,7 @@ class RemoteFileRepository {
         oldRemotePath: String,
         newName: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             val cleanName = newName.trim()
             require(
                 cleanName.isNotEmpty() &&
@@ -301,7 +323,7 @@ class RemoteFileRepository {
             val cleanOld = oldRemotePath.trimEnd('/')
             val parent = cleanOld.substringBeforeLast('/', "").ifEmpty { "/" }
             val newRemotePath = joinRemotePath(parent, cleanName)
-            if (cleanOld == newRemotePath) return@runCatching newRemotePath
+            if (cleanOld == newRemotePath) return@runCatchingCancellable newRemotePath
 
             when (location.protocol) {
                 NetworkProtocol.SMB -> {
@@ -359,17 +381,29 @@ class RemoteFileRepository {
         targetParentDir: File,
         onItemProgress: (String) -> Unit = {}
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             if (!targetParentDir.exists()) targetParentDir.mkdirs()
+            val parentCanon = targetParentDir.canonicalPath
+            val parentPrefix = if (parentCanon == File.separator) File.separator else parentCanon + File.separator
+
+            fun safeChildFile(dir: File, rawName: String, unique: Boolean): File {
+                val safeName = IncomingContent.sanitizeFileName(rawName, fallback = "remote_item")
+                val candidate = if (unique) FileUtils.uniqueTargetFile(dir, safeName) else File(dir, safeName)
+                val candCanon = candidate.canonicalPath
+                check(candCanon.startsWith(parentPrefix)) { "Ruta remota insegura detectada: $rawName" }
+                return candidate
+            }
+
             if (!item.isDirectory) {
                 coroutineContext.ensureActive()
                 onItemProgress(item.name)
-                val destFile = FileUtils.uniqueTargetFile(targetParentDir, item.name)
+                val destFile = safeChildFile(targetParentDir, item.name, unique = true)
                 downloadRemoteFile(location, item.path, destFile).getOrThrow()
-                return@runCatching 1
+                return@runCatchingCancellable 1
             }
 
-            val rootLocalDir = FileUtils.uniqueTargetFile(targetParentDir, item.name).apply { mkdirs() }
+            val rootLocalDir = safeChildFile(targetParentDir, item.name, unique = true).apply { mkdirs() }
+            val visitedRemote = HashSet<String>(64).apply { add(item.path.trimEnd('/')) }
             val queue = ArrayDeque<Pair<String, File>>()
             queue.add(item.path to rootLocalDir)
             var count = 0
@@ -381,10 +415,13 @@ class RemoteFileRepository {
                     coroutineContext.ensureActive()
                     onItemProgress(child.name)
                     if (child.isDirectory) {
-                        val subLocal = File(localDir, child.name).apply { mkdirs() }
-                        queue.add(child.path to subLocal)
+                        val normChild = child.path.trimEnd('/')
+                        if (visitedRemote.add(normChild)) {
+                            val subLocal = safeChildFile(localDir, child.name, unique = false).apply { mkdirs() }
+                            queue.add(child.path to subLocal)
+                        }
                     } else {
-                        val dst = FileUtils.uniqueTargetFile(localDir, child.name)
+                        val dst = safeChildFile(localDir, child.name, unique = true)
                         downloadRemoteFile(location, child.path, dst).getOrThrow()
                         count++
                     }
@@ -404,13 +441,13 @@ class RemoteFileRepository {
         localFile: File,
         onItemProgress: (String) -> Unit = {}
     ): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
+        FileUtils.runCatchingCancellable {
             check(localFile.exists()) { "El archivo local ya no existe" }
             if (localFile.isFile) {
                 coroutineContext.ensureActive()
                 onItemProgress(localFile.name)
                 uploadRemoteFile(location, remoteParentDir, localFile).getOrThrow()
-                return@runCatching 1
+                return@runCatchingCancellable 1
             }
 
             val targetRemoteRoot = joinRemotePath(remoteParentDir, localFile.name)
@@ -526,28 +563,35 @@ class RemoteFileRepository {
         val portsToProbe = listOf(445, 21, 2121, 80, 443, 8080, 22)
 
         coroutineScope {
-            (1..254).chunked(32).flatMap { batch ->
+            (1..254).chunked(48).flatMap { batch ->
+                coroutineContext.ensureActive()
                 batch.map { hostIdx ->
                     async(Dispatchers.IO) {
                         val ip = "$prefix.$hostIdx"
                         if (ip == localIp) return@async null
                         val openPorts = mutableListOf<Int>()
                         for (port in portsToProbe) {
+                            coroutineContext.ensureActive()
                             val open = runCatching {
                                 Socket().use { s ->
-                                    s.connect(InetSocketAddress(ip, port), 180)
+                                    s.connect(InetSocketAddress(ip, port), 160)
                                 }
                                 true
                             }.getOrDefault(false)
                             if (open) openPorts.add(port)
                         }
                         if (openPorts.isEmpty()) return@async null
-                        val hostName = runCatching {
-                            InetAddress.getByName(ip).hostName
-                        }.getOrDefault(ip)
+                        // Cap reverse-DNS lookup so routers without PTR records never stall LAN scan for 5s/host!
+                        val hostName = kotlinx.coroutines.withTimeoutOrNull(350L) {
+                            runCatching { InetAddress.getByName(ip).hostName }.getOrNull()
+                        }?.takeIf { it.isNotBlank() } ?: ip
                         DiscoveredHost(ip, hostName, openPorts)
                     }
                 }.awaitAll().filterNotNull()
+            }.sortedBy { host ->
+                // Prefer SMB hosts first (CX Explorer LAN discovery order), then by IP
+                val priority = if (445 in host.openPorts) 0 else 1
+                "$priority:${host.ipAddress}"
             }
         }
     }
@@ -556,21 +600,28 @@ class RemoteFileRepository {
 
     private fun resolveSmbShareAndRelPath(location: NetworkLocation, remotePath: String): Pair<String, String> {
         val cleanRemote = remotePath.replace('\\', '/').trim('/')
+        val configuredShare = location.shareName.trim('/')
         if (cleanRemote.isNotEmpty()) {
             val firstSegment = cleanRemote.substringBefore('/')
             val rest = cleanRemote.substringAfter('/', "")
-            // If location has a fixed shareName and remotePath doesn't start with it, treat remotePath as inside shareName
-            val configuredShare = location.shareName.trim('/')
             return if (configuredShare.isNotEmpty() && !firstSegment.equals(configuredShare, ignoreCase = true)) {
                 configuredShare to cleanRemote.replace('/', '\\')
             } else {
                 firstSegment to rest.replace('/', '\\')
             }
         }
-        val fallbackShare = location.shareName.trim('/').ifEmpty {
-            location.basePath.replace('\\', '/').trim('/').substringBefore('/')
+        val cleanBase = location.basePath.replace('\\', '/').trim('/')
+        if (configuredShare.isNotEmpty()) {
+            val baseRel = when {
+                cleanBase.isEmpty() -> ""
+                cleanBase.equals(configuredShare, ignoreCase = true) -> ""
+                cleanBase.startsWith("$configuredShare/", ignoreCase = true) -> cleanBase.substring(configuredShare.length + 1)
+                else -> cleanBase
+            }
+            return configuredShare to baseRel.replace('/', '\\')
         }
-        val baseRest = location.basePath.replace('\\', '/').trim('/').substringAfter('/', "")
+        val fallbackShare = cleanBase.substringBefore('/')
+        val baseRest = cleanBase.substringAfter('/', "")
         return fallbackShare to baseRest.replace('/', '\\')
     }
 
@@ -595,7 +646,11 @@ class RemoteFileRepository {
         return try {
             val pooled = getOrCreatePooledSmb(location)
             block(pooled.session)
-        } catch (firstErr: Throwable) {
+        } catch (firstErr: Exception) {
+            if (firstErr is kotlinx.coroutines.CancellationException ||
+                firstErr is IllegalArgumentException ||
+                firstErr is IllegalStateException
+            ) throw firstErr
             // Stale pooled TCP socket / server idle disconnect: evict & reconnect once cleanly!
             invalidateSmbPool(poolKey)
             val fresh = getOrCreatePooledSmb(location)
@@ -609,22 +664,33 @@ class RemoteFileRepository {
             val pooled = getOrCreatePooledSmb(location)
             val share = pooled.shares.computeIfAbsent(shareName) { name ->
                 val connected = pooled.session.connectShare(name)
-                connected as? DiskShare ?: error("El recurso '$name' no es una carpeta compartida")
+                if (connected !is DiskShare) {
+                    runCatching { connected.close() }
+                    error("El recurso '$name' no es una carpeta compartida")
+                }
+                connected
             }
             if (!share.isConnected) {
                 pooled.shares.remove(shareName)
                 runCatching { share.close() }
-                val reopened = pooled.session.connectShare(shareName) as? DiskShare
-                    ?: error("El recurso '$shareName' no es una carpeta compartida")
-                pooled.shares[shareName] = reopened
-                return block(reopened)
+                val connected = pooled.session.connectShare(shareName)
+                if (connected !is DiskShare) {
+                    runCatching { connected.close() }
+                    error("El recurso '$shareName' no es una carpeta compartida")
+                }
+                pooled.shares[shareName] = connected
+                return block(connected)
             }
             pooled.lastUsedMs = System.currentTimeMillis()
             return block(share)
         }
         return try {
             execute()
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException ||
+                e is IllegalArgumentException ||
+                e is IllegalStateException
+            ) throw e
             invalidateSmbPool(poolKey)
             execute()
         }
@@ -655,19 +721,37 @@ class RemoteFileRepository {
         val (shareName, smbRel) = resolveSmbShareAndRelPath(location, remotePath)
         require(shareName.isNotBlank()) { "Ruta SMB no válida" }
         val pooled = getOrCreatePooledSmb(location)
-        val share = pooled.shares.computeIfAbsent(shareName) { name ->
-            pooled.session.connectShare(name) as? DiskShare
-                ?: error("El recurso '$name' no es una carpeta compartida")
+        pooled.activeStreams.incrementAndGet()
+        val smbFile = try {
+            val share = pooled.shares.computeIfAbsent(shareName) { name ->
+                val connected = pooled.session.connectShare(name)
+                if (connected !is DiskShare) {
+                    runCatching { connected.close() }
+                    error("El recurso '$name' no es una carpeta compartida")
+                }
+                connected
+            }
+            share.openFile(
+                smbRel,
+                EnumSet.of(AccessMask.GENERIC_READ),
+                null,
+                SMB2ShareAccess.ALL,
+                SMB2CreateDisposition.FILE_OPEN,
+                null
+            )
+        } catch (t: Throwable) {
+            pooled.activeStreams.decrementAndGet()
+            throw t
         }
-        val smbFile = share.openFile(
-            smbRel,
-            EnumSet.of(AccessMask.GENERIC_READ),
-            null,
-            SMB2ShareAccess.ALL,
-            SMB2CreateDisposition.FILE_OPEN,
-            null
-        )
         val totalLen = runCatching { smbFile.fileInformation.standardInformation.endOfFile }.getOrDefault(-1L)
+        val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun releaseStream() {
+            if (closed.compareAndSet(false, true)) {
+                runCatching { smbFile.close() }
+                pooled.lastUsedMs = System.currentTimeMillis()
+                pooled.activeStreams.decrementAndGet()
+            }
+        }
         val stream = object : InputStream() {
             private var pos = offsetBytes.coerceAtLeast(0L)
             private val singleByte = ByteArray(1)
@@ -687,14 +771,13 @@ class RemoteFileRepository {
                 }
                 if (readCount <= 0) return -1
                 pos += readCount
+                pooled.lastUsedMs = System.currentTimeMillis()
                 return readCount
             }
 
-            override fun close() {
-                runCatching { smbFile.close() }
-            }
+            override fun close() = releaseStream()
         }
-        return RemoteSeekableStream(stream, totalLen) { runCatching { smbFile.close() } }
+        return RemoteSeekableStream(stream, totalLen) { releaseStream() }
     }
 
     private fun openWebDavRangedStream(
@@ -719,10 +802,16 @@ class RemoteFileRepository {
         val rawStream = response.body.byteStream()
         if (offsetBytes > 0L && response.code != 206) {
             var remaining = offsetBytes
+            val discard = ByteArray(8192)
             while (remaining > 0L) {
                 val skipped = rawStream.skip(remaining)
-                if (skipped <= 0L) break
-                remaining -= skipped
+                if (skipped > 0L) {
+                    remaining -= skipped
+                } else {
+                    val r = rawStream.read(discard, 0, minOf(discard.size.toLong(), remaining).toInt())
+                    if (r < 0) break
+                    remaining -= r
+                }
             }
         }
         return RemoteSeekableStream(rawStream, totalLen) { response.close() }
@@ -745,14 +834,23 @@ class RemoteFileRepository {
         val session = jsch.getSession(location.username.ifBlank { "root" }, cleanHost, location.port)
         if (location.password.isNotEmpty()) session.setPassword(location.password)
         session.setConfig(Properties().apply { put("StrictHostKeyChecking", "no") })
-        session.connect(12_000)
-        val channel = session.openChannel("sftp") as ChannelSftp
-        channel.connect(12_000)
-        val totalLen = runCatching { channel.stat(remotePath).size }.getOrDefault(-1L)
-        val stream = channel.get(remotePath, null, offsetBytes.coerceAtLeast(0L))
-        return RemoteSeekableStream(stream, totalLen) {
-            runCatching { channel.disconnect() }
+        session.timeout = 30_000
+        var channel: ChannelSftp? = null
+        try {
+            session.connect(12_000)
+            channel = session.openChannel("sftp") as ChannelSftp
+            channel.connect(12_000)
+            val totalLen = runCatching { channel.stat(remotePath).size }.getOrDefault(-1L)
+            val stream = channel.get(remotePath, null, offsetBytes.coerceAtLeast(0L))
+            val openedChannel = channel
+            return RemoteSeekableStream(stream, totalLen) {
+                runCatching { openedChannel.disconnect() }
+                runCatching { session.disconnect() }
+            }
+        } catch (t: Throwable) {
+            runCatching { channel?.disconnect() }
             runCatching { session.disconnect() }
+            throw t
         }
     }
 
@@ -768,12 +866,14 @@ class RemoteFileRepository {
         socket.connect(InetSocketAddress(cleanHost, location.port), 10_000)
         socket.soTimeout = 20_000
         val ftpSession = FtpSession(socket, useTls, location.acceptSelfSigned, charset)
+        var dataSocket: Socket? = null
         try {
             if (useTls && location.ftpsImplicit) ftpSession.wrapImplicitTls(cleanHost, location.port)
             check(ftpSession.readReply().startsWith("2")) { "Error al conectar FTP" }
             if (useTls && !location.ftpsImplicit) ftpSession.upgradeToTls(cleanHost, location.port)
             else if (useTls && location.ftpsImplicit) {
-                ftpSession.sendCommand("PBSZ 0"); ftpSession.sendCommand("PROT P")
+                ftpSession.sendCommand("PBSZ 0")
+                ftpSession.sendCommand("PROT P")
             }
             val user = if (location.anonymous) "anonymous" else location.username.ifBlank { "anonymous" }
             val pass = if (location.anonymous) "librecx@local" else location.password
@@ -783,16 +883,22 @@ class RemoteFileRepository {
             val sizeReply = ftpSession.sendCommand("SIZE $remotePath")
             val totalLen = if (sizeReply.startsWith("213 ")) sizeReply.substring(4).trim().toLongOrNull() ?: -1L else -1L
             val (dataHost, dataPort) = ftpSession.enterPassiveMode(cleanHost)
-            val dataSocket = ftpSession.openDataSocket(dataHost, dataPort)
-            if (offsetBytes > 0L) ftpSession.sendCommand("REST $offsetBytes")
+            dataSocket = ftpSession.openDataSocket(dataHost, dataPort, deferHandshake = true)
+            if (offsetBytes > 0L) {
+                val restReply = ftpSession.sendCommand("REST $offsetBytes")
+                check(restReply.startsWith("350")) { "El servidor FTP no soporta búsqueda (REST): $restReply" }
+            }
             val retrReply = ftpSession.sendCommand("RETR $remotePath")
             check(retrReply.startsWith("1") || retrReply.startsWith("2")) { "Error RETR FTP: $retrReply" }
-            return RemoteSeekableStream(dataSocket.getInputStream(), totalLen) {
-                runCatching { dataSocket.close() }
-                runCatching { ftpSession.close() }
+            ftpSession.completeDataHandshakeIfNeeded(dataSocket)
+            val openedData = dataSocket
+            return RemoteSeekableStream(openedData.getInputStream(), totalLen) {
+                runCatching { openedData.close() }
+                ftpSession.closeFast()
             }
         } catch (e: Throwable) {
-            runCatching { ftpSession.close() }
+            runCatching { dataSocket?.close() }
+            ftpSession.closeFast()
             throw e
         }
     }
@@ -836,50 +942,80 @@ class RemoteFileRepository {
      */
     private fun enumerateSmbShares(location: NetworkLocation): List<FileItem> {
         val cleanHost = parseHostInput(location.host, NetworkProtocol.SMB).host
-        return withSmbSession(location) { session ->
+        fun queryOnSession(session: Session): List<FileItem> {
             val ipc = session.connectShare("IPC$") as? PipeShare
                 ?: error("El servidor no expone IPC$ para listar carpetas compartidas. Especifica host/carpeta.")
-            ipc.use { pipeShare ->
-                val pipe = pipeShare.open(
-                    "srvsvc",
-                    SMB2ImpersonationLevel.Impersonation,
-                    EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE),
-                    null,
-                    SMB2ShareAccess.ALL,
-                    SMB2CreateDisposition.FILE_OPEN,
-                    null
-                )
+            return ipc.use { pipeShare ->
+                val pipe = runCatching {
+                    pipeShare.open(
+                        "srvsvc",
+                        SMB2ImpersonationLevel.Impersonation,
+                        EnumSet.of(AccessMask.FILE_READ_DATA, AccessMask.FILE_WRITE_DATA),
+                        null,
+                        SMB2ShareAccess.ALL,
+                        SMB2CreateDisposition.FILE_OPEN,
+                        null
+                    )
+                }.getOrElse {
+                    pipeShare.open(
+                        "srvsvc",
+                        SMB2ImpersonationLevel.Impersonation,
+                        EnumSet.of(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE),
+                        null,
+                        SMB2ShareAccess.ALL,
+                        SMB2CreateDisposition.FILE_OPEN,
+                        null
+                    )
+                }
                 pipe.use { namedPipe ->
                     // 1. DCE/RPC Bind to srvsvc v3.0
                     val bindReq = buildSrvSvcBindPdu()
                     val bindResp = ByteArray(4096)
                     val bindRead = namedPipe.transact(bindReq, bindResp)
-                    check(bindRead >= 24 && bindResp[2].toInt() == 12) {
+                    check(bindRead >= 24 && (bindResp[2].toInt() and 0xFF) == 12) {
                         "No se pudo enlazar con el servicio de recursos compartidos SMB (srvsvc)"
                     }
 
-                    // 2. DCE/RPC Request: NetrShareEnum (opnum 15, level 1)
+                    // 2. DCE/RPC Request: NetrShareEnum (opnum 15, level 1) via pipe transact + multi-fragment read
                     val enumReq = buildNetrShareEnumRequestPdu(cleanHost)
-                    namedPipe.write(enumReq)
-
-                    // 3. Assemble potentially multi-fragment DCE/RPC Response PDUs
                     val stubOut = ByteArrayOutputStream()
-                    val chunkBuf = ByteArray(16_384)
+                    val chunkBuf = ByteArray(65_536)
                     var lastFrag = false
                     var guard = 0
-                    while (!lastFrag && guard++ < 32) {
+
+                    fun processDceRpcFragment(buf: ByteArray, bytesRead: Int): Boolean {
+                        if (bytesRead < 24) return true
+                        var offset = 0
+                        var sawLast = false
+                        while (offset + 24 <= bytesRead) {
+                            val ptype = buf[offset + 2].toInt() and 0xFF
+                            val flags = buf[offset + 3].toInt() and 0xFF
+                            val fragLen = ((buf[offset + 8].toInt() and 0xFF) or
+                                ((buf[offset + 9].toInt() and 0xFF) shl 8)).coerceIn(24, bytesRead - offset)
+                            val authLen = (buf[offset + 10].toInt() and 0xFF) or
+                                ((buf[offset + 11].toInt() and 0xFF) shl 8)
+                            check(ptype == 2) { "El servidor SMB rechazó la enumeración de recursos (PDU $ptype)" }
+                            val payloadEnd = (offset + fragLen - authLen).coerceIn(offset + 24, offset + fragLen)
+                            if (payloadEnd > offset + 24) {
+                                stubOut.write(buf, offset + 24, payloadEnd - (offset + 24))
+                            }
+                            if ((flags and 0x02) != 0) sawLast = true
+                            offset += fragLen
+                        }
+                        return sawLast
+                    }
+
+                    // First attempt FSCTL_PIPE_TRANSCEIVE (standard Windows/Samba path); fall back to write+read if unsupported
+                    val firstRead = runCatching { namedPipe.transact(enumReq, chunkBuf) }.getOrElse {
+                        namedPipe.write(enumReq)
+                        namedPipe.read(chunkBuf)
+                    }
+                    lastFrag = processDceRpcFragment(chunkBuf, firstRead)
+
+                    while (!lastFrag && guard++ < 64) {
                         val n = namedPipe.read(chunkBuf)
                         if (n < 24) break
-                        val ptype = chunkBuf[2].toInt() and 0xFF
-                        val flags = chunkBuf[3].toInt() and 0xFF
-                        val fragLen = ((chunkBuf[8].toInt() and 0xFF) or ((chunkBuf[9].toInt() and 0xFF) shl 8)).coerceAtMost(n)
-                        val authLen = (chunkBuf[10].toInt() and 0xFF) or ((chunkBuf[11].toInt() and 0xFF) shl 8)
-                        check(ptype == 2) { "El servidor SMB rechazó la enumeración de recursos (PDU $ptype)" }
-                        val payloadEnd = (fragLen - authLen).coerceIn(24, n)
-                        if (payloadEnd > 24) {
-                            stubOut.write(chunkBuf, 24, payloadEnd - 24)
-                        }
-                        lastFrag = (flags and 0x02) != 0
+                        lastFrag = processDceRpcFragment(chunkBuf, n)
                     }
 
                     val shareNames = parseNetrShareEnumLevel1Response(stubOut.toByteArray())
@@ -894,9 +1030,31 @@ class RemoteFileRepository {
                             category = FileCategory.FOLDER,
                             isRemote = true
                         )
-                    }.sortedBy { it.name.lowercase() }
+                    }.sortedBy { it.name.lowercase(java.util.Locale.ROOT) }
                 }
             }
+        }
+
+        return try {
+            withSmbSession(location) { session -> queryOnSession(session) }
+        } catch (firstErr: Exception) {
+            // On modern Samba ("map to guest = bad user"), an anonymous/null session may connect
+            // at SESSION_SETUP yet be denied on IPC$/srvsvc while a guest session succeeds!
+            if (location.anonymous || location.username.isBlank()) {
+                val cfg = SmbConfig.builder()
+                    .withTimeout(20, TimeUnit.SECONDS)
+                    .withSoTimeout(30, TimeUnit.SECONDS)
+                    .withMultiProtocolNegotiate(true)
+                    .build()
+                SMBClient(cfg).use { client ->
+                    client.connect(cleanHost, location.port).use { conn ->
+                        conn.authenticate(AuthenticationContext.guest()).use { guestSession ->
+                            return queryOnSession(guestSession)
+                        }
+                    }
+                }
+            }
+            throw firstErr
         }
     }
 
@@ -965,13 +1123,15 @@ class RemoteFileRepository {
             put("StrictHostKeyChecking", "no")
         }
         session.setConfig(config)
-        session.connect(12_000)
-        val channel = session.openChannel("sftp") as ChannelSftp
-        channel.connect(12_000)
+        session.timeout = 30_000
+        var channel: ChannelSftp? = null
         return try {
+            session.connect(12_000)
+            channel = session.openChannel("sftp") as ChannelSftp
+            channel.connect(12_000)
             block(channel)
         } finally {
-            runCatching { channel.disconnect() }
+            runCatching { channel?.disconnect() }
             runCatching { session.disconnect() }
         }
     }
@@ -984,8 +1144,8 @@ class RemoteFileRepository {
             entries.mapNotNull { entry ->
                 val name = entry.filename
                 if (name == "." || name == "..") return@mapNotNull null
-                val isDir = entry.attrs.isDir
                 val fullPath = joinRemotePath(dirPath, name)
+                val isDir = entry.attrs.isDir || (entry.attrs.isLink && runCatching { ch.stat(fullPath).isDir }.getOrDefault(false))
                 val size = if (isDir) 0L else entry.attrs.size
                 val modified = entry.attrs.mTime.toLong() * 1000L
                 FileItem(
@@ -1032,7 +1192,8 @@ class RemoteFileRepository {
         private var reader = BufferedReader(InputStreamReader(socket.getInputStream(), charset))
         private var writer = PrintWriter(OutputStreamWriter(socket.getOutputStream(), charset), true)
 
-        private fun createSslContext(): SSLContext {
+        // Reuse a single SSLContext per session so FTPS data channels can resume the control TLS session
+        private val sslContext: SSLContext by lazy {
             val ctx = SSLContext.getInstance("TLS")
             if (acceptSelfSigned) {
                 val tm = object : X509TrustManager {
@@ -1044,11 +1205,20 @@ class RemoteFileRepository {
             } else {
                 ctx.init(null, null, null)
             }
-            return ctx
+            ctx
+        }
+
+        private fun configureHostnameVerification(sslSocket: SSLSocket) {
+            if (!acceptSelfSigned) {
+                val params = sslSocket.sslParameters
+                params.endpointIdentificationAlgorithm = "HTTPS"
+                sslSocket.sslParameters = params
+            }
         }
 
         fun wrapImplicitTls(host: String, port: Int) {
-            val sslSocket = createSslContext().socketFactory.createSocket(socket, host, port, true) as SSLSocket
+            val sslSocket = sslContext.socketFactory.createSocket(socket, host, port, true) as SSLSocket
+            configureHostnameVerification(sslSocket)
             sslSocket.startHandshake()
             socket = sslSocket
             reader = BufferedReader(InputStreamReader(socket.getInputStream(), charset))
@@ -1063,14 +1233,21 @@ class RemoteFileRepository {
             sendCommand("PROT P")
         }
 
-        fun openDataSocket(host: String, port: Int): Socket {
+        fun openDataSocket(host: String, port: Int, deferHandshake: Boolean = false): Socket {
             val raw = Socket()
             raw.connect(InetSocketAddress(host, port), 10_000)
             raw.soTimeout = 25_000
             if (!useTls) return raw
-            val ssl = createSslContext().socketFactory.createSocket(raw, host, port, true) as SSLSocket
-            ssl.startHandshake()
+            val ssl = sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
+            configureHostnameVerification(ssl)
+            if (!deferHandshake) ssl.startHandshake()
             return ssl
+        }
+
+        fun completeDataHandshakeIfNeeded(sock: Socket) {
+            if (useTls && sock is SSLSocket) {
+                sock.startHandshake()
+            }
         }
 
         fun readReply(): String {
@@ -1089,6 +1266,9 @@ class RemoteFileRepository {
         }
 
         fun sendCommand(cmd: String): String {
+            require(!cmd.contains('\r') && !cmd.contains('\n') && !cmd.contains('\u0000')) {
+                "Comando FTP inválido (caracteres de control prohibidos)"
+            }
             writer.print("$cmd\r\n")
             writer.flush()
             return readReply()
@@ -1103,6 +1283,78 @@ class RemoteFileRepository {
             val resolvedHost = if (pasvHost == "0.0.0.0") fallbackHost else pasvHost
             val pasvPort = nums[4] * 256 + nums[5]
             return resolvedHost to pasvPort
+        }
+
+        fun enterActiveMode(): java.net.ServerSocket {
+            val localAddr = socket.localAddress
+            val ipBytes = localAddr.address
+            check(ipBytes.size == 4) { "El modo activo FTP (PORT) requiere IPv4; cambia a modo Pasivo." }
+            val dataServer = java.net.ServerSocket(0, 1, localAddr)
+            dataServer.soTimeout = 15_000
+            val p = dataServer.localPort
+            val hostStr = ipBytes.joinToString(",") { (it.toInt() and 0xFF).toString() }
+            val reply = try {
+                sendCommand("PORT $hostStr,${p / 256},${p % 256}")
+            } catch (t: Throwable) {
+                runCatching { dataServer.close() }
+                throw t
+            }
+            if (!reply.startsWith("2")) {
+                runCatching { dataServer.close() }
+                error("El servidor FTP rechazó el modo activo (PORT): $reply")
+            }
+            return dataServer
+        }
+
+        fun acceptActiveDataSocket(server: java.net.ServerSocket, host: String): Socket {
+            val raw = server.accept()
+            raw.soTimeout = 25_000
+            if (!useTls) return raw
+            val ssl = sslContext.socketFactory.createSocket(raw, host, raw.port, true) as SSLSocket
+            configureHostnameVerification(ssl)
+            ssl.startHandshake()
+            return ssl
+        }
+
+        fun <T> withDataChannel(
+            passive: Boolean,
+            fallbackHost: String,
+            command: String,
+            block: (Socket) -> T
+        ): T {
+            return if (passive) {
+                val (dataHost, dataPort) = enterPassiveMode(fallbackHost)
+                val cmdReply: String
+                val result = openDataSocket(dataHost, dataPort, deferHandshake = true).use { ds ->
+                    cmdReply = sendCommand(command)
+                    check(cmdReply.startsWith("1") || cmdReply.startsWith("2")) { "Error FTP ($command): $cmdReply" }
+                    completeDataHandshakeIfNeeded(ds)
+                    block(ds)
+                }
+                if (cmdReply.startsWith("1")) {
+                    val doneReply = readReply()
+                    check(doneReply.startsWith("2")) { "Transferencia FTP incompleta: $doneReply" }
+                }
+                result
+            } else {
+                val cmdReply: String
+                val result = enterActiveMode().use { dataServer ->
+                    cmdReply = sendCommand(command)
+                    check(cmdReply.startsWith("1") || cmdReply.startsWith("2")) { "Error FTP ($command): $cmdReply" }
+                    acceptActiveDataSocket(dataServer, fallbackHost).use { ds ->
+                        block(ds)
+                    }
+                }
+                if (cmdReply.startsWith("1")) {
+                    val doneReply = readReply()
+                    check(doneReply.startsWith("2")) { "Transferencia FTP incompleta: $doneReply" }
+                }
+                result
+            }
+        }
+
+        fun closeFast() {
+            runCatching { socket.close() }
         }
 
         override fun close() {
@@ -1139,6 +1391,9 @@ class RemoteFileRepository {
             } else {
                 check(userReply.startsWith("2")) { "Usuario FTP rechazado: $userReply" }
             }
+            if (charset == StandardCharsets.UTF_8) {
+                runCatching { session.sendCommand("OPTS UTF8 ON") }
+            }
             session.sendCommand("TYPE I")
             session.block()
         }
@@ -1153,57 +1408,33 @@ class RemoteFileRepository {
                 val cwdReply = sendCommand("CWD $normalizedPath")
                 check(cwdReply.startsWith("2")) { "No se pudo abrir la ruta $normalizedPath: $cwdReply" }
             }
-            val (dataHost, dataPort) = enterPassiveMode(cleanHost)
-            val dataSocket = openDataSocket(dataHost, dataPort)
 
-            val listReply = sendCommand("LIST")
-            check(listReply.startsWith("1") || listReply.startsWith("2")) { "Error en LIST: $listReply" }
+            // Try RFC 3659 MLSD first (exact dates, sizes, types on modern FTP servers like FileZilla/vsftpd/ProFTPD),
+            // gracefully falling back to LIST (Unix 9-col + Windows/IIS 4-col) when MLSD isn't supported!
+            val mlsdItems = runCatching {
+                val lines = withDataChannel(location.ftpPassive, cleanHost, "MLSD") { ds ->
+                    BufferedReader(InputStreamReader(ds.getInputStream(), charset)).readLines()
+                }
+                lines.mapNotNull { line -> parseMlsdLine(normalizedPath, line) }
+            }.getOrNull()
 
-            val lines = dataSocket.use { ds ->
-                BufferedReader(InputStreamReader(ds.getInputStream(), charset)).readLines()
+            val items = mlsdItems ?: run {
+                val lines = withDataChannel(location.ftpPassive, cleanHost, "LIST") { ds ->
+                    BufferedReader(InputStreamReader(ds.getInputStream(), charset)).readLines()
+                }
+                lines.mapNotNull { line -> parseFtpListLine(normalizedPath, line) }
             }
-            if (listReply.startsWith("1")) readReply()
 
-            lines.mapNotNull { line -> parseUnixListLine(normalizedPath, line) }
-                .sortedWith(compareByDescending<FileItem> { it.isDirectory }.thenBy { it.name.lowercase() })
+            items.sortedWith(compareByDescending<FileItem> { it.isDirectory }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
         }
-    }
-
-    private fun parseUnixListLine(parentPath: String, line: String): FileItem? {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("total ")) return null
-        val parts = trimmed.split(WHITESPACE_REGEX, limit = 9)
-        if (parts.size < 9) return null
-        val perms = parts[0]
-        val isDir = perms.startsWith("d")
-        val size = parts[4].toLongOrNull() ?: 0L
-        val name = parts[8]
-        if (name == "." || name == "..") return null
-        val fullPath = joinRemotePath(parentPath, name)
-        return FileItem(
-            path = fullPath,
-            name = name,
-            isDirectory = isDir,
-            size = if (isDir) 0L else size,
-            lastModified = 0L,
-            mimeType = FileUtils.guessMimeType(name, isDir),
-            category = FileUtils.classifyFile(name, isDir),
-            isRemote = true,
-            formattedSize = if (isDir) "" else FileUtils.formatSize(size)
-        )
     }
 
     private fun downloadFtpFile(location: NetworkLocation, remotePath: String, destination: File) {
         val cleanHost = parseHostInput(location.host, location.protocol).host
         withFtpSession(location) {
-            val (dataHost, dataPort) = enterPassiveMode(cleanHost)
-            val dataSocket = openDataSocket(dataHost, dataPort)
-            val retrReply = sendCommand("RETR $remotePath")
-            check(retrReply.startsWith("1") || retrReply.startsWith("2")) { "Error al descargar: $retrReply" }
-            dataSocket.use { ds ->
+            withDataChannel(location.ftpPassive, cleanHost, "RETR $remotePath") { ds ->
                 FileOutputStream(destination).use { fos -> ds.getInputStream().copyTo(fos) }
             }
-            if (retrReply.startsWith("1")) readReply()
         }
     }
 
@@ -1211,17 +1442,12 @@ class RemoteFileRepository {
         val targetPath = joinRemotePath(remoteDir, localFile.name)
         val cleanHost = parseHostInput(location.host, location.protocol).host
         withFtpSession(location) {
-            val (dataHost, dataPort) = enterPassiveMode(cleanHost)
-            val dataSocket = openDataSocket(dataHost, dataPort)
-            val storReply = sendCommand("STOR $targetPath")
-            check(storReply.startsWith("1") || storReply.startsWith("2")) { "Error al subir: $storReply" }
-            dataSocket.use { ds ->
+            withDataChannel(location.ftpPassive, cleanHost, "STOR $targetPath") { ds ->
                 FileInputStream(localFile).use { fis ->
                     fis.copyTo(ds.getOutputStream())
                     ds.getOutputStream().flush()
                 }
             }
-            if (storReply.startsWith("1")) readReply()
         }
     }
 
@@ -1230,12 +1456,15 @@ class RemoteFileRepository {
     private fun buildWebDavUrl(location: NetworkLocation, remotePath: String): String {
         val scheme = if (location.useHttps) "https" else "http"
         val cleanHost = location.host.removePrefix("http://").removePrefix("https://").trimEnd('/')
-        val hostOnly = cleanHost.substringBefore('/')
+        val hostPart = cleanHost.substringBefore('/')
+        val parsed = parseHostInput(hostPart, NetworkProtocol.WEBDAV)
+        val hostOnly = parsed.host
+        val effectivePort = parsed.port ?: location.port
         val hostInlinePath = if ('/' in cleanHost) "/${cleanHost.substringAfter('/')}" else ""
         val portPart = when {
-            location.useHttps && location.port == 443 -> ""
-            !location.useHttps && location.port == 80 -> ""
-            location.port > 0 -> ":${location.port}"
+            location.useHttps && effectivePort == 443 -> ""
+            !location.useHttps && effectivePort == 80 -> ""
+            effectivePort > 0 -> ":$effectivePort"
             else -> ""
         }
         val cleanPath = if (remotePath.startsWith("/")) remotePath else "/$remotePath"
@@ -1244,7 +1473,10 @@ class RemoteFileRepository {
         } else {
             cleanPath
         }
-        return "$scheme://$hostOnly$portPart$finalPath"
+        val encodedPath = finalPath.split('/').joinToString("/") { seg ->
+            if (seg.isEmpty()) "" else java.net.URLEncoder.encode(seg, StandardCharsets.UTF_8.name()).replace("+", "%20")
+        }
+        return "$scheme://$hostOnly$portPart$encodedPath"
     }
 
     private fun webDavRequestBuilder(location: NetworkLocation, remotePath: String): Request.Builder {
@@ -1265,6 +1497,7 @@ class RemoteFileRepository {
                 <D:resourcetype/>
                 <D:getcontentlength/>
                 <D:getcontenttype/>
+                <D:getlastmodified/>
               </D:prop>
             </D:propfind>
         """.trimIndent()
@@ -1303,6 +1536,8 @@ class RemoteFileRepository {
             val isCollection = responseEl.getElementsByTagNameNS("*", "collection").length > 0
             val contentLength = responseEl.getElementsByTagNameNS("*", "getcontentlength").item(0)?.textContent?.trim()?.toLongOrNull() ?: 0L
             val contentType = responseEl.getElementsByTagNameNS("*", "getcontenttype").item(0)?.textContent?.trim().orEmpty()
+            val lastModRaw = responseEl.getElementsByTagNameNS("*", "getlastmodified").item(0)?.textContent?.trim().orEmpty()
+            val lastModified = if (lastModRaw.isNotEmpty()) parseHttpDateMillis(lastModRaw) else 0L
 
             val rawPathOnly = runCatching {
                 if (href.startsWith("http://", true) || href.startsWith("https://", true)) {
@@ -1310,12 +1545,14 @@ class RemoteFileRepository {
                 } else href
             }.getOrDefault(href)
             val decodedPath = runCatching {
-                URLDecoder.decode(rawPathOnly, StandardCharsets.UTF_8.name())
+                URLDecoder.decode(rawPathOnly.replace("+", "%2B"), StandardCharsets.UTF_8.name())
             }.getOrDefault(rawPathOnly).trimEnd('/')
 
+            // First response in WebDAV Depth:1 PROPFIND is the collection itself; never skip child folders with same suffix!
             val isSelf = when {
                 decodedPath == normalizedCurrent -> true
-                !skippedSelf && normalizedCurrent.isNotEmpty() && isCollection && decodedPath.endsWith(normalizedCurrent) -> true
+                i == 0 && !skippedSelf && isCollection &&
+                    (normalizedCurrent.isEmpty() || decodedPath.endsWith(normalizedCurrent)) -> true
                 else -> false
             }
             if (isSelf) {
@@ -1330,17 +1567,18 @@ class RemoteFileRepository {
                             name = name,
                             isDirectory = isCollection,
                             size = sz,
-                            lastModified = 0L,
+                            lastModified = lastModified,
                             mimeType = contentType.ifBlank { FileUtils.guessMimeType(name, isCollection) },
                             category = FileUtils.classifyFile(name, isCollection),
                             isRemote = true,
-                            formattedSize = if (isCollection) "" else FileUtils.formatSize(sz)
+                            formattedSize = if (isCollection) "" else FileUtils.formatSize(sz),
+                            formattedDate = if (lastModified > 0L) FileUtils.formatDate(lastModified) else ""
                         )
                     )
                 }
             }
         }
-        return items.sortedWith(compareByDescending<FileItem> { it.isDirectory }.thenBy { it.name.lowercase() })
+        return items.sortedWith(compareByDescending<FileItem> { it.isDirectory }.thenBy { it.name.lowercase(java.util.Locale.ROOT) })
     }
 
     private fun downloadWebDavFile(location: NetworkLocation, remotePath: String, destination: File) {
@@ -1355,7 +1593,8 @@ class RemoteFileRepository {
 
     private fun uploadWebDavFile(location: NetworkLocation, remoteDir: String, localFile: File) {
         val targetPath = joinRemotePath(remoteDir, localFile.name)
-        val mime = FileUtils.guessMimeType(localFile.name, false).toMediaType()
+        val mime = FileUtils.guessMimeType(localFile.name, false).toMediaTypeOrNull()
+            ?: "application/octet-stream".toMediaType()
         val req = webDavRequestBuilder(location, targetPath)
             .put(localFile.asRequestBody(mime))
             .build()
@@ -1374,6 +1613,115 @@ class RemoteFileRepository {
         const val REMOTE_MEDIA_SCHEME = "librecx-remote"
         private val PASV_REGEX = Regex("\\((\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)\\)")
         private val WHITESPACE_REGEX = Regex("\\s+")
+        private val WIN_FTP_REGEX = Regex("""^(\d{2}-\d{2}-\d{2,4})\s+(\d{2}:\d{2}(?:[AP]M)?)\s+(<DIR>|\d+)\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+        internal fun parseHttpDateMillis(raw: String): Long = runCatching {
+            java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+                .toInstant().toEpochMilli()
+        }.getOrDefault(0L)
+
+        internal fun parseMlsdLine(parentPath: String, line: String): FileItem? {
+            val spaceIdx = line.indexOf(' ')
+            if (spaceIdx <= 0 || spaceIdx >= line.length - 1) return null
+            val factsRaw = line.substring(0, spaceIdx)
+            val name = line.substring(spaceIdx + 1)
+            if (name.isBlank() || name == "." || name == "..") return null
+
+            var type = ""
+            var size = 0L
+            var modified = 0L
+            for (fact in factsRaw.split(';')) {
+                val eq = fact.indexOf('=')
+                if (eq <= 0) continue
+                val key = fact.substring(0, eq).lowercase(java.util.Locale.ROOT)
+                val value = fact.substring(eq + 1)
+                when (key) {
+                    "type" -> type = value.lowercase(java.util.Locale.ROOT)
+                    "size" -> size = value.toLongOrNull() ?: 0L
+                    "modify" -> {
+                        // RFC 3659 YYYYMMDDHHMMSS[.sss] in UTC
+                        val digits = value.substringBefore('.')
+                        if (digits.length >= 14) {
+                            modified = runCatching {
+                                val dt = java.time.LocalDateTime.parse(
+                                    digits.substring(0, 14),
+                                    java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+                                )
+                                dt.toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+                            }.getOrDefault(0L)
+                        }
+                    }
+                }
+            }
+            if (type == "cdir" || type == "pdir") return null
+            val isDir = type == "dir"
+            val cleanParent = parentPath.trimEnd('/')
+            val fullPath = if (cleanParent.isEmpty()) "/$name" else "$cleanParent/$name"
+            return FileItem(
+                path = fullPath,
+                name = name,
+                isDirectory = isDir,
+                size = if (isDir) 0L else size,
+                lastModified = modified,
+                mimeType = FileUtils.guessMimeType(name, isDir),
+                category = FileUtils.classifyFile(name, isDir),
+                isRemote = true,
+                formattedSize = if (isDir) "" else FileUtils.formatSize(size),
+                formattedDate = if (modified > 0L) FileUtils.formatDate(modified) else ""
+            )
+        }
+
+        internal fun parseFtpListLine(parentPath: String, line: String): FileItem? {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("total ", ignoreCase = true)) return null
+            val cleanParent = parentPath.trimEnd('/')
+
+            // 1. Windows / IIS 4-column FTP LIST: "05-12-26  03:45PM       <DIR>          Photos"
+            WIN_FTP_REGEX.matchEntire(trimmed)?.let { m ->
+                val sizeOrDir = m.groupValues[3]
+                val name = m.groupValues[4].trim()
+                if (name.isEmpty() || name == "." || name == "..") return null
+                val isDir = sizeOrDir.equals("<DIR>", ignoreCase = true)
+                val size = if (isDir) 0L else sizeOrDir.toLongOrNull() ?: 0L
+                val fullPath = if (cleanParent.isEmpty()) "/$name" else "$cleanParent/$name"
+                return FileItem(
+                    path = fullPath,
+                    name = name,
+                    isDirectory = isDir,
+                    size = size,
+                    lastModified = 0L,
+                    mimeType = FileUtils.guessMimeType(name, isDir),
+                    category = FileUtils.classifyFile(name, isDir),
+                    isRemote = true,
+                    formattedSize = if (isDir) "" else FileUtils.formatSize(size)
+                )
+            }
+
+            // 2. Unix 9-column FTP LIST (handles symlinks "name -> target")
+            val parts = trimmed.split(WHITESPACE_REGEX, limit = 9)
+            if (parts.size < 9) return null
+            val perms = parts[0]
+            val isSymlink = perms.startsWith("l")
+            val size = parts[4].toLongOrNull() ?: 0L
+            val rawName = parts[8]
+            val name = if (isSymlink && rawName.contains(" -> ")) rawName.substringBefore(" -> ") else rawName
+            val linkTarget = if (isSymlink && rawName.contains(" -> ")) rawName.substringAfter(" -> ") else ""
+            val isDir = perms.startsWith("d") ||
+                (isSymlink && !linkTarget.substringAfterLast('/').contains('.') && !name.contains('.'))
+            if (name.isBlank() || name == "." || name == "..") return null
+            val fullPath = if (cleanParent.isEmpty()) "/$name" else "$cleanParent/$name"
+            return FileItem(
+                path = fullPath,
+                name = name,
+                isDirectory = isDir,
+                size = if (isDir) 0L else size,
+                lastModified = 0L,
+                mimeType = FileUtils.guessMimeType(name, isDir),
+                category = FileUtils.classifyFile(name, isDir),
+                isRemote = true,
+                formattedSize = if (isDir) "" else FileUtils.formatSize(size)
+            )
+        }
 
         fun buildRemoteMediaUriString(locationId: String, remotePath: String): String {
             val encodedPath = URLEncoder.encode(remotePath, StandardCharsets.UTF_8.name())
@@ -1451,7 +1799,7 @@ class RemoteFileRepository {
 
         // ---- DCE/RPC v5 srvsvc (NetrShareEnum level 1) helpers ----
 
-        private fun buildSrvSvcBindPdu(): ByteArray {
+        internal fun buildSrvSvcBindPdu(): ByteArray {
             val buf = ByteBuffer.allocate(72).order(ByteOrder.LITTLE_ENDIAN)
             buf.put(5).put(0).put(11).put(0x03) // ver 5.0, BIND (11), FIRST|LAST
             buf.put(0x10).put(0).put(0).put(0)  // NDR little-endian, ASCII, IEEE float
@@ -1479,13 +1827,14 @@ class RemoteFileRepository {
             return buf.array()
         }
 
-        private fun buildNetrShareEnumRequestPdu(host: String): ByteArray {
+        internal fun buildNetrShareEnumRequestPdu(host: String): ByteArray {
             val serverUnc = "\\\\$host\u0000"
             val strBytes = serverUnc.toByteArray(StandardCharsets.UTF_16LE)
             val charCount = serverUnc.length
             val paddedStrLen = (strBytes.size + 3) and 3.inv()
 
-            val stubSize = 4 + 12 + paddedStrLen + 28
+            // 16 bytes (ServerName ptr + MaxCount/Offset/ActualCount) + paddedStrLen + 32 bytes (8 DWORDs below)
+            val stubSize = 4 + 12 + paddedStrLen + 32
             val stub = ByteBuffer.allocate(stubSize).order(ByteOrder.LITTLE_ENDIAN)
             // ServerName unique pointer + conformant varying UTF-16LE string
             stub.putInt(0x00020000)

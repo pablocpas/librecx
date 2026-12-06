@@ -9,20 +9,31 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.librecx.explorer.LibreCxApp
 import org.librecx.explorer.R
+import org.librecx.explorer.data.model.FtpServerState
 
 /**
  * Android Quick Settings Tile: one tap from the notification shade to toggle LibreCX's
- * Wi-Fi FTP server ("Acceso PC") and see the live IP:port directly in the tile subtitle.
+ * Wi-Fi FTP server ("Access from Network") and observe live IP:port updates.
+ * Requires unlocking the device before starting the server to prevent locked-phone data theft.
  */
 class FtpQuickSettingsTile : TileService() {
 
-    private var scope: CoroutineScope? = null
+    private var listenScope: CoroutineScope? = null
+    private val actionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onStartListening() {
         super.onStartListening()
-        updateTileUi()
+        listenScope?.cancel()
+        listenScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { sc ->
+            sc.launch {
+                FtpServerService.state.collect { state ->
+                    updateTileUi(state)
+                }
+            }
+        }
     }
 
     override fun onClick() {
@@ -30,16 +41,22 @@ class FtpQuickSettingsTile : TileService() {
         val state = FtpServerService.state.value
         if (state.isRunning) {
             FtpServerService.stop(applicationContext)
-            updateTileUi(forceActive = false, forceSubtitle = getString(R.string.action_stopped))
             return
         }
+        // Security: never allow exposing phone storage over Wi-Fi from a locked screen!
+        if (isLocked) {
+            unlockAndRun { startFtpFromTile() }
+        } else {
+            startFtpFromTile()
+        }
+    }
 
+    private fun startFtpFromTile() {
         val app = applicationContext as? LibreCxApp ?: return
-        scope?.cancel()
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { sc ->
-            sc.launch {
-                val settings = runCatching { app.settingsRepository.settingsFlow.first() }.getOrNull()
-                val rootPath = app.localFileRepository.primaryStorageRoot().absolutePath
+        actionScope.launch {
+            val settings = runCatching { app.settingsRepository.settingsFlow.first() }.getOrNull()
+            val rootPath = app.localFileRepository.primaryStorageRoot().absolutePath
+            withContext(Dispatchers.Main.immediate) {
                 FtpServerService.start(
                     context = applicationContext,
                     port = settings?.ftpPort ?: 2121,
@@ -49,28 +66,30 @@ class FtpQuickSettingsTile : TileService() {
                     readOnly = settings?.ftpReadOnly ?: false,
                     rootPath = rootPath
                 )
-                val ip = EmbeddedFtpServer.getLocalIpv4Address()
-                val port = settings?.ftpPort ?: 2121
-                updateTileUi(forceActive = true, forceSubtitle = "$ip:$port")
             }
         }
     }
 
     override fun onStopListening() {
-        scope?.cancel()
-        scope = null
+        listenScope?.cancel()
+        listenScope = null
         super.onStopListening()
     }
 
-    private fun updateTileUi(forceActive: Boolean? = null, forceSubtitle: String? = null) {
+    override fun onDestroy() {
+        listenScope?.cancel()
+        actionScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun updateTileUi(ftp: FtpServerState) {
         val tile = qsTile ?: return
-        val ftp = FtpServerService.state.value
-        val active = forceActive ?: ftp.isRunning
+        val active = ftp.isRunning
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.label = getString(R.string.shortcut_ftp)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.subtitle = forceSubtitle ?: if (active) {
-                ftp.url.removePrefix("ftp://").ifBlank { getString(R.string.action_active) }
+            tile.subtitle = if (active) {
+                ftp.url.removePrefix("ftp://").removePrefix("http://").ifBlank { getString(R.string.action_active) }
             } else {
                 getString(R.string.action_off)
             }

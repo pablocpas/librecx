@@ -53,8 +53,8 @@ object IncomingContent {
         val privateRoots = buildList {
             add(context.applicationInfo.dataDir)
             add(context.filesDir.parentFile?.absolutePath)
-            context.getExternalFilesDir(null)?.parentFile?.absolutePath?.let(::add)
-            context.externalCacheDir?.parentFile?.absolutePath?.let(::add)
+            context.getExternalFilesDirs(null).forEach { dir -> dir?.parentFile?.absolutePath?.let(::add) }
+            context.externalCacheDirs.forEach { dir -> dir?.parentFile?.absolutePath?.let(::add) }
         }.filterNotNull().mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }
         privateRoots.any { root -> canonical == root || canonical.startsWith(root + File.separator) }
     }.getOrDefault(true)
@@ -62,15 +62,24 @@ object IncomingContent {
     fun isSafeIncomingUri(context: Context, uri: Uri): Boolean {
         return when (uri.scheme?.lowercase(Locale.ROOT)) {
             ContentResolver.SCHEME_CONTENT -> {
-                val authority = uri.authority.orEmpty()
-                // Never act as a confused deputy for our own (non-exported) providers.
-                authority.isNotEmpty() && !authority.startsWith(context.packageName)
+                // Use host (strips any userinfo@ spoofing) and compare case-insensitively + PackageManager check.
+                val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
+                val pkg = context.packageName.lowercase(Locale.ROOT)
+                if (host.isEmpty() || host == pkg || host.startsWith("$pkg.")) return false
+                val providerPkg = runCatching {
+                    context.packageManager.resolveContentProvider(uri.host.orEmpty(), 0)?.packageName
+                }.getOrNull()
+                if (providerPkg != null && providerPkg.equals(context.packageName, ignoreCase = true)) return false
+                true
             }
             ContentResolver.SCHEME_FILE -> {
                 val path = uri.path ?: return false
                 val file = File(path)
                 val canonical = runCatching { file.canonicalPath }.getOrNull() ?: return false
-                !isAppPrivateFile(context, file) && !canonical.startsWith("/data/")
+                val blockedPrefixes = listOf("/data/", "/proc/", "/sys/", "/dev/", "/mnt/expand/")
+                !isAppPrivateFile(context, file) &&
+                    canonical != "/data" && canonical != "/proc" && canonical != "/sys" &&
+                    blockedPrefixes.none { canonical.startsWith(it) }
             }
             else -> false
         }
@@ -78,14 +87,39 @@ object IncomingContent {
 
     /** Strips path separators and control chars so a hostile display name can never escape the target folder. */
     fun sanitizeFileName(raw: String?, fallback: String = "file"): String {
-        val cleaned = raw.orEmpty()
+        var cleaned = raw.orEmpty()
             .substringAfterLast('/')
             .substringAfterLast('\\')
-            .filterNot { it.code < 32 || it in "<>:\"|?*" }
+            .filterNot { it.code < 32 || it.code == 127 || it in "<>:\"|?*" }
             .trim()
-            .trimStart('.')
-            .take(200)
-        return cleaned.ifBlank { fallback }
+        while (cleaned.startsWith('.') || cleaned.startsWith(' ')) {
+            cleaned = cleaned.trimStart('.').trim()
+        }
+        // Truncate safely by UTF-8 byte length (<= 240 bytes) so ext4/F2FS NAME_MAX (255) never fails.
+        cleaned = truncateUtf8(cleaned, maxBytes = 240)
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") fallback else cleaned
+    }
+
+    private fun truncateUtf8(text: String, maxBytes: Int): String {
+        if (text.toByteArray(Charsets.UTF_8).size <= maxBytes) return text
+        val sb = StringBuilder(text.length)
+        var used = 0
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val charCount = Character.charCount(cp)
+            val bytes = when {
+                cp <= 0x7F -> 1
+                cp <= 0x7FF -> 2
+                cp <= 0xFFFF -> 3
+                else -> 4
+            }
+            if (used + bytes > maxBytes) break
+            sb.appendCodePoint(cp)
+            used += bytes
+            i += charCount
+        }
+        return sb.toString().trim()
     }
 
     /** Builds a [FileItem] for a content:// or file:// URI shared by another app, without copying it. */
@@ -94,7 +128,7 @@ object IncomingContent {
         var displayName: String? = null
         var size = -1L
         var modified = 0L
-        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+        if (uri.scheme.equals(ContentResolver.SCHEME_FILE, ignoreCase = true)) {
             val f = File(uri.path.orEmpty())
             displayName = f.name
             size = f.length()
@@ -115,7 +149,8 @@ object IncomingContent {
         }
         val resolvedMime = runCatching { resolver.getType(uri) }.getOrNull()
             ?: fallbackMime?.takeIf { it.isNotBlank() && !it.contains('*') }
-        var name = sanitizeFileName(displayName ?: uri.lastPathSegment, fallback = "file")
+        val fallbackSegment = uri.lastPathSegment?.substringAfterLast(':')
+        var name = sanitizeFileName(displayName ?: fallbackSegment, fallback = "file")
         if (!name.contains('.') && resolvedMime != null) {
             MimeTypeMap.getSingleton().getExtensionFromMimeType(resolvedMime)?.let { name = "$name.$it" }
         }
@@ -209,7 +244,7 @@ object IncomingContent {
 
     fun isUnderExternalStorage(file: File): Boolean = runCatching {
         val canonical = file.canonicalPath
-        canonical.startsWith("/storage/") ||
-            canonical.startsWith(Environment.getExternalStorageDirectory().canonicalPath)
+        val extRoot = Environment.getExternalStorageDirectory().canonicalPath.trimEnd(File.separatorChar)
+        canonical.startsWith("/storage/") || canonical == extRoot || canonical.startsWith(extRoot + File.separator)
     }.getOrDefault(false)
 }

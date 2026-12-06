@@ -1,5 +1,6 @@
 package org.librecx.explorer.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -8,7 +9,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import org.librecx.explorer.data.model.ThemeMode
 
 private val LightColorScheme = lightColorScheme(
@@ -30,9 +35,11 @@ private val LightColorScheme = lightColorScheme(
     onSurface = CxOnSurfaceLight,
     surfaceVariant = CxSurfaceContainerLight,
     onSurfaceVariant = CxOnSurfaceVariantLight,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
     surfaceContainerLow = CxSurfaceContainerLowLight,
     surfaceContainer = CxSurfaceContainerLight,
     surfaceContainerHigh = CxSurfaceContainerHighLight,
+    surfaceContainerHighest = Color(0xFFECE4DC),
     outline = CxOutlineLight,
     outlineVariant = CxOutlineVariantLight
 )
@@ -56,9 +63,11 @@ private val DarkColorScheme = darkColorScheme(
     onSurface = CxOnSurfaceDark,
     surfaceVariant = CxSurfaceContainerDark,
     onSurfaceVariant = CxOnSurfaceVariantDark,
+    surfaceContainerLowest = Color(0xFF0E0D0C),
     surfaceContainerLow = CxSurfaceContainerLowDark,
     surfaceContainer = CxSurfaceContainerDark,
     surfaceContainerHigh = CxSurfaceContainerHighDark,
+    surfaceContainerHighest = Color(0xFF332F2B),
     outline = CxOutlineDark,
     outlineVariant = CxOutlineVariantDark
 )
@@ -82,6 +91,16 @@ fun LibreCxTheme(
         }
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val controller = WindowCompat.getInsetsController(window, view)
+            controller.isAppearanceLightStatusBars = !darkTheme
+            controller.isAppearanceLightNavigationBars = !darkTheme
+        }
     }
 
     MaterialTheme(

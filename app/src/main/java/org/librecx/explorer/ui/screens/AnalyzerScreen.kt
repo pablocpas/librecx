@@ -15,14 +15,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,10 +39,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -74,6 +79,11 @@ fun AnalyzerScreen(
     onCleanFiles: (List<FileItem>, String) -> Unit
 ) {
     var selectedSection by remember { mutableIntStateOf(0) }
+    var pendingClean by remember { mutableStateOf<Pair<List<FileItem>, String>?>(null) }
+    val listState = rememberLazyListState()
+    LaunchedEffect(selectedSection) {
+        listState.scrollToItem(0)
+    }
     val tabs = listOf(
         stringResource(R.string.analyzer_tab_summary),
         stringResource(R.string.analyzer_tab_large, result.largeFiles.size),
@@ -117,6 +127,7 @@ fun AnalyzerScreen(
                 AnalyzerProgress(progress)
             } else {
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
@@ -216,7 +227,7 @@ fun AnalyzerScreen(
                                 item { Text(stringResource(R.string.analyzer_no_large_files)) }
                             } else {
                                 items(result.largeFiles, key = { it.path }) { file ->
-                                    AnalyzerFileCard(item = file, onDelete = { onCleanFiles(listOf(file), largeFileLabel) })
+                                    AnalyzerFileCard(item = file, onDelete = { pendingClean = listOf(file) to largeFileLabel })
                                 }
                             }
                         }
@@ -238,7 +249,7 @@ fun AnalyzerScreen(
                                         if (result.duplicateGroups.isNotEmpty()) {
                                             Button(onClick = {
                                                 val extras = result.duplicateGroups.flatMap { it.files.drop(1) }
-                                                onCleanFiles(extras, duplicatesLabel)
+                                                pendingClean = extras to duplicatesLabel
                                             }) { Text(stringResource(R.string.analyzer_clean_copies)) }
                                         }
                                     }
@@ -262,7 +273,7 @@ fun AnalyzerScreen(
                                                     Text(file.path, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 }
                                                 if (idx > 0) {
-                                                    IconButton(onClick = { onCleanFiles(listOf(file), duplicateCopyLabel) }) {
+                                                    IconButton(onClick = { pendingClean = listOf(file) to duplicateCopyLabel }) {
                                                         Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.analyzer_delete_copy), tint = MaterialTheme.colorScheme.error)
                                                     }
                                                 }
@@ -279,7 +290,7 @@ fun AnalyzerScreen(
                                     title = stringResource(R.string.analyzer_junk_files_title, result.junkFiles.size),
                                     subtitle = stringResource(R.string.analyzer_junk_files_sub, FileUtils.formatSize(totalJunkBytes)),
                                     enabled = result.junkFiles.isNotEmpty(),
-                                    onClean = { onCleanFiles(result.junkFiles, tempFilesLabel) }
+                                    onClean = { pendingClean = result.junkFiles to tempFilesLabel }
                                 )
                             }
                             item {
@@ -287,7 +298,7 @@ fun AnalyzerScreen(
                                     title = stringResource(R.string.analyzer_empty_folders_title, result.emptyDirectories.size),
                                     subtitle = stringResource(R.string.analyzer_empty_folders_sub),
                                     enabled = result.emptyDirectories.isNotEmpty(),
-                                    onClean = { onCleanFiles(result.emptyDirectories, emptyFoldersLabel) }
+                                    onClean = { pendingClean = result.emptyDirectories to emptyFoldersLabel }
                                 )
                             }
                         }
@@ -295,6 +306,32 @@ fun AnalyzerScreen(
                 }
             }
         }
+    }
+
+    // CX Explorer parity: always ask confirmation before cleaning files from Storage Analyzer!
+    pendingClean?.let { (filesToClean, label) ->
+        val cleanBytes = remember(filesToClean) { filesToClean.sumOf { it.size } }
+        AlertDialog(
+            onDismissRequest = { pendingClean = null },
+            title = { Text(stringResource(R.string.action_delete)) },
+            text = {
+                Text(
+                    "$label (${filesToClean.size} · ${FileUtils.formatSize(cleanBytes)})"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingClean = null
+                        onCleanFiles(filesToClean, label)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClean = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
     }
 }
 

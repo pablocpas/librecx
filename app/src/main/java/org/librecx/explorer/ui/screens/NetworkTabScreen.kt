@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -35,6 +36,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -53,12 +55,14 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -108,6 +112,7 @@ fun NetworkTabScreen(
     var showNewLocationSheet by remember { mutableStateOf(false) }
     var editingLocation by remember { mutableStateOf<NetworkLocation?>(null) }
     var contextMenuLocation by remember { mutableStateOf<NetworkLocation?>(null) }
+    var pendingDeleteLocation by remember { mutableStateOf<NetworkLocation?>(null) }
     var prefillHost by remember { mutableStateOf("") }
     var prefillProtocol by remember { mutableStateOf(NetworkProtocol.SMB) }
     var showRemoteFormDialog by remember { mutableStateOf(false) }
@@ -173,10 +178,32 @@ fun NetworkTabScreen(
                 ListItem(
                     headlineContent = { Text(stringResource(R.string.net_delete_location), color = MaterialTheme.colorScheme.error) },
                     leadingContent = { Icon(Icons.Rounded.Delete, null, tint = MaterialTheme.colorScheme.error) },
-                    modifier = Modifier.clickable { contextMenuLocation = null; onDeleteLocation(loc.id) }
+                    modifier = Modifier.clickable {
+                        contextMenuLocation = null
+                        pendingDeleteLocation = loc
+                    }
                 )
             }
         }
+    }
+
+    pendingDeleteLocation?.let { loc ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLocation = null },
+            title = { Text(stringResource(R.string.net_delete_location)) },
+            text = { Text(loc.name) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingDeleteLocation = null
+                        onDeleteLocation(loc.id)
+                    }
+                ) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLocation = null }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
     }
 
     if (showNewLocationSheet) {
@@ -234,8 +261,20 @@ private fun NewLocationPickerSheet(
         stringResource(R.string.net_tab_cloud)
     )
 
+    // CX Explorer parity: auto-scan local Wi-Fi network as soon as the "Local network" tab is opened!
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 0 && discoveredHosts.isEmpty() && !isScanningLan) {
+            onScanLan()
+        }
+    }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(modifier = Modifier.fillMaxWidth().padding(bottom = 28.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 28.dp)
+        ) {
             Text(stringResource(R.string.net_new_location), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 tabs.forEachIndexed { idx, label ->
@@ -408,11 +447,12 @@ private fun RemoteLocationFormDialog(
     val saveAction = {
         val parsed = RemoteFileRepository.parseHostInput(host, protocol)
         val resolvedUseHttps = parsed.useHttps ?: useHttps
-        val resolvedPort = parsed.port ?: portText.toIntOrNull() ?: when {
+        val parsedPort = parsed.port ?: portText.toIntOrNull()
+        val resolvedPort = (parsedPort ?: when {
             protocol == NetworkProtocol.WEBDAV && !resolvedUseHttps -> 80
             protocol == NetworkProtocol.FTPS && ftpsImplicit -> 990
             else -> protocol.defaultPort
-        }
+        }).coerceIn(1, 65535)
         val resolvedBasePath = when (protocol) {
             NetworkProtocol.SMB -> parsed.basePath
             NetworkProtocol.WEBDAV -> parsed.basePath
@@ -430,7 +470,7 @@ private fun RemoteLocationFormDialog(
                 username = username.trim(),
                 password = password,
                 privateKeyPath = privateKeyPath.trim(),
-                privateKeyPassphrase = privateKeyPassphrase,
+                privateKeyPassphrase = if (privateKeyPath.isBlank()) "" else privateKeyPassphrase,
                 basePath = resolvedBasePath,
                 useHttps = resolvedUseHttps,
                 acceptSelfSigned = acceptSelfSigned,

@@ -22,24 +22,36 @@ object SecretCipher {
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val PREFIX = "enc:v1:"
     private const val IV_SIZE = 12
+    private const val GCM_TAG_BYTES = 16
 
-    private fun getOrCreateKey(): SecretKey? = runCatching {
-        val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: run {
-            val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
-            gen.init(
-                KeyGenParameterSpec.Builder(
-                    ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .build()
-            )
-            gen.generateKey()
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
+    private fun getOrCreateKey(): SecretKey? {
+        cachedKey?.let { return it }
+        return synchronized(this) {
+            cachedKey?.let { return@synchronized it }
+            runCatching {
+                val ks = KeyStore.getInstance(PROVIDER).apply { load(null) }
+                val key = (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: run {
+                    val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, PROVIDER)
+                    gen.init(
+                        KeyGenParameterSpec.Builder(
+                            ALIAS,
+                            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+                        )
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .setKeySize(256)
+                            .build()
+                    )
+                    gen.generateKey()
+                }
+                cachedKey = key
+                key
+            }.getOrNull()
         }
-    }.getOrNull()
+    }
 
     fun encrypt(plain: String): String {
         if (plain.isEmpty() || plain.startsWith(PREFIX)) return plain
@@ -47,9 +59,14 @@ object SecretCipher {
         return runCatching {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
-            val combined = cipher.iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+            val iv = cipher.iv
+            check(iv != null && iv.size == IV_SIZE) { "Unexpected GCM IV size" }
+            val combined = iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
             PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrDefault(plain)
+        }.getOrElse {
+            cachedKey = null
+            plain
+        }
     }
 
     fun decrypt(stored: String): String {
@@ -57,10 +74,13 @@ object SecretCipher {
         val key = getOrCreateKey() ?: return ""
         return runCatching {
             val payload = Base64.decode(stored.removePrefix(PREFIX), Base64.NO_WRAP)
-            if (payload.size <= IV_SIZE) return ""
+            if (payload.size < IV_SIZE + GCM_TAG_BYTES) return ""
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, payload, 0, IV_SIZE))
             String(cipher.doFinal(payload, IV_SIZE, payload.size - IV_SIZE), Charsets.UTF_8)
-        }.getOrDefault("")
+        }.getOrElse {
+            cachedKey = null
+            ""
+        }
     }
 }

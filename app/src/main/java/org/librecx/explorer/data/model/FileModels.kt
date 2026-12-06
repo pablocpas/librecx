@@ -281,7 +281,10 @@ data class NetworkLocation(
     val ftpsImplicit: Boolean = false,
     val ftpPassive: Boolean = true,
     val treeUri: String? = null
-)
+) {
+    override fun toString(): String =
+        "NetworkLocation(id=$id, name=$name, protocol=$protocol, host=$host, port=$port, username=$username, anonymous=$anonymous)"
+}
 
 data class DiscoveredHost(
     val ipAddress: String,
@@ -373,7 +376,10 @@ data class AppSettings(
     val ftpUsername: String = "librecx",
     val ftpPassword: String = "1234",
     val ftpReadOnly: Boolean = false
-)
+) {
+    override fun toString(): String =
+        "AppSettings(themeMode=$themeMode, viewMode=$viewMode, sortField=$sortField, sortOrder=$sortOrder, ftpPort=$ftpPort, ftpAnonymous=$ftpAnonymous, ftpReadOnly=$ftpReadOnly)"
+}
 
 enum class NetworkServerMode(val label: String, @StringRes val labelRes: Int) {
     FTP("FTP", R.string.server_mode_ftp),
@@ -387,5 +393,12 @@ data class FtpServerState(
     val port: Int = 2121,
     val rootPath: String = "",
     val activeConnections: Int = 0,
+    val anonymous: Boolean = true,
+    val username: String = "librecx",
+    val password: String = "1234",
+    val readOnly: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    override fun toString(): String =
+        "FtpServerState(isRunning=$isRunning, mode=$mode, url=$url, port=$port, activeConnections=$activeConnections, anonymous=$anonymous, readOnly=$readOnly)"
+}

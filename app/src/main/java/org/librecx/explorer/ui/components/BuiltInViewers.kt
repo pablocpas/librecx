@@ -96,7 +96,11 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -769,13 +773,22 @@ private fun VideoPlayerDialogContent(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val appContext = context.applicationContext
     val activity = context as? Activity
-    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val audioManager = remember(appContext) { appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     val currentItem = state.items.getOrNull(state.currentIndex) ?: return
 
+    val currentLocationLookup by rememberUpdatedState(locationLookup)
+    val currentOnSavePos by rememberUpdatedState(onSavePlaybackPosition)
+    val currentOnIndexChange by rememberUpdatedState(onIndexChange)
+    val currentIndexState by rememberUpdatedState(state.currentIndex)
+    val currentItemCount by rememberUpdatedState(state.items.size)
+    val currentPathState by rememberUpdatedState(currentItem.path)
+
     val exoPlayer = remember {
-        val dsFactory = HybridMediaDataSourceFactory(context, remoteRepo, locationLookup)
-        ExoPlayer.Builder(context)
+        val dsFactory = HybridMediaDataSourceFactory(appContext, remoteRepo) { id -> currentLocationLookup(id) }
+        ExoPlayer.Builder(appContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
             .build()
             .apply { playWhenReady = true }
@@ -787,6 +800,8 @@ private fun VideoPlayerDialogContent(
     var showSpeedMenu by remember { mutableStateOf(false) }
     var playbackError by remember(currentItem.path) { mutableStateOf<String?>(null) }
     var hudMessage by remember { mutableStateOf<Pair<Boolean, String>?>(null) } // isBrightness to label
+    var loadedMediaPath by remember { mutableStateOf<String?>(null) }
+    var endedMediaPath by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(hudMessage) {
         if (hudMessage != null) {
@@ -797,8 +812,9 @@ private fun VideoPlayerDialogContent(
 
     LaunchedEffect(currentItem.path) {
         playbackError = null
+        endedMediaPath = null
         val uri = currentItem.contentUri?.let { Uri.parse(it) } ?: Uri.fromFile(File(currentItem.path))
-        val mediaBuilder = MediaItem.Builder().setUri(uri)
+        val mediaBuilder = MediaItem.Builder().setMediaId(currentItem.path).setUri(uri)
 
         // Auto-discover external .srt / .vtt subtitles next to local video files
         if (!currentItem.isRemote) {
@@ -822,6 +838,7 @@ private fun VideoPlayerDialogContent(
 
         val savedPos = playbackPositions[currentItem.path] ?: 0L
         exoPlayer.setMediaItem(mediaBuilder.build(), savedPos.coerceAtLeast(0L))
+        loadedMediaPath = currentItem.path
         exoPlayer.prepare()
         exoPlayer.playWhenReady = true
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
@@ -843,24 +860,54 @@ private fun VideoPlayerDialogContent(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
-                    onSavePlaybackPosition(currentItem.path, 0L, exoPlayer.duration.coerceAtLeast(0L))
-                    if (state.items.size > 1) {
-                        onIndexChange((state.currentIndex + 1) % state.items.size)
+                    endedMediaPath = currentItem.path
+                    currentOnSavePos(currentItem.path, 0L, exoPlayer.duration.coerceAtLeast(0L))
+                    if (currentItemCount > 1) {
+                        currentOnIndexChange((currentIndexState + 1) % currentItemCount)
                     }
                 }
             }
         }
         exoPlayer.addListener(listener)
         onDispose {
-            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-            val dur = exoPlayer.duration.coerceAtLeast(0L)
-            onSavePlaybackPosition(currentItem.path, pos, dur)
+            // Only save position if this exact item was loaded and hasn't already ended/reset to 0
+            if (loadedMediaPath == currentItem.path && endedMediaPath != currentItem.path) {
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                currentOnSavePos(currentItem.path, pos, dur)
+            }
             exoPlayer.removeListener(listener)
         }
     }
 
+    // Pause video and save playback position when app moves to background (CX Explorer parity)
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                val activePath = currentPathState
+                if (loadedMediaPath == activePath && endedMediaPath != activePath) {
+                    currentOnSavePos(activePath, exoPlayer.currentPosition.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Restore window brightness and release ExoPlayer when dialog closes!
     DisposableEffect(Unit) {
-        onDispose { exoPlayer.release() }
+        val originalBrightness = activity?.window?.attributes?.screenBrightness
+        onDispose {
+            if (originalBrightness != null) {
+                activity.window?.let { win ->
+                    val lp = win.attributes
+                    lp.screenBrightness = originalBrightness
+                    win.attributes = lp
+                }
+            }
+            exoPlayer.release()
+        }
     }
 
     Dialog(
@@ -886,6 +933,9 @@ private fun VideoPlayerDialogContent(
                         } else {
                             AspectRatioFrameLayout.RESIZE_MODE_FIT
                         }
+                    },
+                    onRelease = { view ->
+                        view.player = null
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -1074,34 +1124,58 @@ private fun BackgroundAudioPlayerDialogContent(
     var shuffleEnabled by remember { mutableStateOf(false) }
     var showSpeedMenu by remember { mutableStateOf(false) }
     var showPlaylistSheet by remember { mutableStateOf(false) }
+    var isScrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
+
+    val latestIndex by rememberUpdatedState(state.currentIndex)
+    val latestItems by rememberUpdatedState(state.items)
+    val latestOnIndexChange by rememberUpdatedState(onIndexChange)
 
     DisposableEffect(context) {
+        var disposed = false
         val token = SessionToken(context, ComponentName(context, AudioPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         future.addListener(
             {
+                if (disposed) return@addListener
                 runCatching { future.get() }.onSuccess { ctrl ->
+                    if (disposed) return@onSuccess
                     controller = ctrl
-                    val mediaItems = state.items.map { track ->
-                        val uri = track.contentUri?.let { Uri.parse(it) } ?: Uri.fromFile(File(track.path))
-                        MediaItem.Builder()
-                            .setUri(uri)
-                            .setMediaMetadata(
-                                MediaMetadata.Builder()
-                                    .setTitle(track.name)
-                                    .setArtist("LibreCX")
-                                    .build()
-                            )
-                            .build()
+                    val targetUris = latestItems.map { track ->
+                        (track.contentUri ?: Uri.fromFile(File(track.path)).toString())
                     }
-                    ctrl.setMediaItems(mediaItems, state.currentIndex, 0L)
-                    ctrl.prepare()
-                    ctrl.playWhenReady = true
+                    // CX Explorer parity: if AudioPlaybackService is ALREADY playing this exact playlist/track,
+                    // reconnect seamlessly without resetting playback position back to 0:00!
+                    val existingUris = (0 until ctrl.mediaItemCount).mapNotNull { i ->
+                        ctrl.getMediaItemAt(i).localConfiguration?.uri?.toString()
+                    }
+                    if (existingUris == targetUris && ctrl.currentMediaItemIndex == latestIndex && ctrl.playbackState != Player.STATE_IDLE) {
+                        isPlaying = ctrl.isPlaying
+                        positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+                        durationMs = ctrl.duration.coerceAtLeast(0L)
+                    } else {
+                        val mediaItems = latestItems.map { track ->
+                            val uri = track.contentUri?.let { Uri.parse(it) } ?: Uri.fromFile(File(track.path))
+                            MediaItem.Builder()
+                                .setUri(uri)
+                                .setMediaMetadata(
+                                    MediaMetadata.Builder()
+                                        .setTitle(track.name)
+                                        .setArtist("LibreCX")
+                                        .build()
+                                )
+                                .build()
+                        }
+                        ctrl.setMediaItems(mediaItems, latestIndex, 0L)
+                        ctrl.prepare()
+                        ctrl.playWhenReady = true
+                    }
                 }
             },
             ContextCompat.getMainExecutor(context)
         )
         onDispose {
+            disposed = true
             // Keep AudioPlaybackService alive so music continues playing in background + lock-screen!
             MediaController.releaseFuture(future)
             controller = null
@@ -1138,8 +1212,8 @@ private fun BackgroundAudioPlayerDialogContent(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val idx = ctrl.currentMediaItemIndex
-                if (idx in state.items.indices && idx != state.currentIndex) {
-                    onIndexChange(idx)
+                if (idx in latestItems.indices && idx != latestIndex) {
+                    latestOnIndexChange(idx)
                 }
             }
         }
@@ -1151,7 +1225,9 @@ private fun BackgroundAudioPlayerDialogContent(
     LaunchedEffect(controller) {
         val ctrl = controller ?: return@LaunchedEffect
         while (true) {
-            positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+            if (!isScrubbing) {
+                positionMs = ctrl.currentPosition.coerceAtLeast(0L)
+            }
             durationMs = ctrl.duration.coerceAtLeast(0L)
             delay(400L)
         }
@@ -1242,10 +1318,23 @@ private fun BackgroundAudioPlayerDialogContent(
                     )
                     Spacer(modifier = Modifier.height(24.dp))
 
+                    val sliderValue = if (isScrubbing) {
+                        scrubFraction
+                    } else if (durationMs > 0L) {
+                        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
                     Slider(
-                        value = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f,
+                        value = sliderValue,
                         onValueChange = { frac ->
-                            if (durationMs > 0L) controller?.seekTo((frac * durationMs).toLong())
+                            isScrubbing = true
+                            scrubFraction = frac
+                            if (durationMs > 0L) positionMs = (frac * durationMs).toLong()
+                        },
+                        onValueChangeFinished = {
+                            if (durationMs > 0L) {
+                                controller?.seekTo((scrubFraction * durationMs).toLong())
+                            }
+                            isScrubbing = false
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1301,7 +1390,8 @@ private fun BackgroundAudioPlayerDialogContent(
 
                         IconButton(onClick = {
                             val ctrl = controller ?: return@IconButton
-                            ctrl.seekTo(ctrl.currentPosition + 10_000L)
+                            val target = ctrl.currentPosition + 10_000L
+                            ctrl.seekTo(if (durationMs > 0L) target.coerceAtMost(durationMs) else target)
                         }) {
                             Icon(Icons.Rounded.FastForward, contentDescription = "+10s")
                         }

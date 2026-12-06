@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -51,13 +52,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.FtpServerState
 import org.librecx.explorer.data.model.NetworkServerMode
-import kotlin.random.Random
+import java.security.SecureRandom
 
 /**
  * Dedicated CX Explorer "Access from network" screen modernized in Material 3:
@@ -191,14 +193,14 @@ fun AccessFromNetworkScreen(
                                             color = MaterialTheme.colorScheme.primary
                                         )
                                         Text(
-                                            text = if (settings.ftpAnonymous) {
-                                                if (settings.ftpReadOnly) {
+                                            text = if (ftpState.anonymous) {
+                                                if (ftpState.readOnly) {
                                                     stringResource(R.string.pc_anonymous_readonly)
                                                 } else {
                                                     stringResource(R.string.pc_anonymous_readwrite)
                                                 }
                                             } else {
-                                                stringResource(R.string.pc_credentials_line, settings.ftpUsername, settings.ftpPassword)
+                                                stringResource(R.string.pc_credentials_line, ftpState.username, ftpState.password)
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -322,12 +324,20 @@ fun AccessFromNetworkScreen(
                                     label = { Text(stringResource(R.string.net_password)) },
                                     enabled = !ftpState.isRunning,
                                     singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        autoCorrectEnabled = false
+                                    ),
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 IconButton(
                                     enabled = !ftpState.isRunning,
-                                    onClick = { password = Random.nextInt(100000, 999999).toString() }
+                                    onClick = {
+                                        val chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
+                                        val rng = SecureRandom()
+                                        password = (1..8).map { chars[rng.nextInt(chars.length)] }.joinToString("")
+                                    }
                                 ) {
                                     Icon(Icons.Rounded.Shuffle, contentDescription = stringResource(R.string.pc_random_password))
                                 }
@@ -354,8 +364,9 @@ fun AccessFromNetworkScreen(
                         if (!ftpState.isRunning) {
                             FilledTonalButton(
                                 onClick = {
+                                    val fallbackPort = if (serverMode == NetworkServerMode.HTTP) 8080 else 2121
                                     onSaveConfig(
-                                        portText.toIntOrNull() ?: 2121,
+                                        (portText.toIntOrNull() ?: fallbackPort).coerceIn(1025, 65535),
                                         anonymous,
                                         username,
                                         password,

@@ -28,8 +28,11 @@ class RemoteMediaDataSource(
     private var currentUri: Uri? = null
     private var activeStream: RemoteSeekableStream? = null
     private var bytesRemaining: Long = C.LENGTH_UNSET.toLong()
+    private var isOpened: Boolean = false
 
     override fun open(dataSpec: DataSpec): Long {
+        // Close any lingering stream if re-opened without prior close
+        activeStream?.let { runCatching { it.close() }; activeStream = null }
         currentUri = dataSpec.uri
         transferInitializing(dataSpec)
         val parsed = RemoteFileRepository.parseRemoteMediaUriString(dataSpec.uri.toString())
@@ -38,18 +41,28 @@ class RemoteMediaDataSource(
         val location = locationLookup(locationId)
             ?: throw IOException("No se encontró la configuración de red ($locationId)")
 
+        val position = dataSpec.position.coerceAtLeast(0L)
         val opened = try {
-            remoteRepo.openRemoteStream(location, remotePath, dataSpec.position.coerceAtLeast(0L))
+            remoteRepo.openRemoteStream(location, remotePath, position)
         } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
         }
-        activeStream = opened
 
+        if (opened.totalLength >= 0L && position > opened.totalLength) {
+            runCatching { opened.close() }
+            throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        }
+
+        activeStream = opened
         bytesRemaining = when {
+            opened.totalLength >= 0L -> {
+                val available = (opened.totalLength - position).coerceAtLeast(0L)
+                if (dataSpec.length != C.LENGTH_UNSET.toLong()) minOf(dataSpec.length, available) else available
+            }
             dataSpec.length != C.LENGTH_UNSET.toLong() -> dataSpec.length
-            opened.totalLength > 0L -> (opened.totalLength - dataSpec.position).coerceAtLeast(0L)
             else -> C.LENGTH_UNSET.toLong()
         }
+        isOpened = true
         transferStarted(dataSpec)
         return bytesRemaining
     }
@@ -64,7 +77,7 @@ class RemoteMediaDataSource(
         }
         val read = try {
             activeStream?.inputStream?.read(buffer, offset, toRead) ?: -1
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             throw DataSourceException(e, PlaybackException.ERROR_CODE_IO_UNSPECIFIED)
         }
         if (read < 0) return C.RESULT_END_OF_INPUT
@@ -82,8 +95,9 @@ class RemoteMediaDataSource(
             activeStream?.close()
         } finally {
             activeStream = null
-            if (currentUri != null) {
-                currentUri = null
+            currentUri = null
+            if (isOpened) {
+                isOpened = false
                 transferEnded()
             }
         }
@@ -131,8 +145,11 @@ class HybridMediaDataSourceFactory(
         override fun getUri(): Uri? = active?.uri
 
         override fun close() {
-            active?.close()
-            active = null
+            try {
+                active?.close()
+            } finally {
+                active = null
+            }
         }
     }
 }
