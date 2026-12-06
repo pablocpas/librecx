@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">ऐप नहीं खोला जा सका</string>
     <string name="msg_open_app_info_error">ऐप जानकारी नहीं खोली जा सकी</string>
     <string name="msg_uninstall_error">अनइंस्टॉल शुरू नहीं किया जा सका</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">LibreCX में सहेजें</string>
+    <string name="import_hint">दूसरे ऐप से %1$d आइटम — कोई फ़ोल्डर खोलें और यहाँ सहेजें पर टैप करें</string>
+    <string name="action_save_here_count">यहाँ सहेजें (%1$d)</string>
+    <string name="action_choose_folder">फ़ोल्डर चुनें</string>
+    <string name="msg_saving_to">%1$s में सहेजा जा रहा है</string>
+    <string name="msg_saved_items_to">%1$d आइटम %2$s में सहेजे गए</string>
+    <string name="msg_nothing_to_save">सहेजने के लिए कुछ नहीं है</string>
+    <string name="msg_blocked_uri">सुरक्षा कारणों से यह फ़ाइल नहीं खोली जा सकती</string>
+    <string name="shared_text_name">साझा किया गया टेक्स्ट</string>
+    <string name="msg_saf_write_error">इस फ़ोल्डर में लिखा नहीं जा सका</string>
+    <string name="picker_title_single">एक फ़ाइल चुनें</string>
+    <string name="picker_title_multiple">एक या अधिक फ़ाइलें चुनें</string>
+    <string name="picker_requested_by">%1$s के लिए</string>
+    <string name="action_select_count">चुनें (%1$d)</string>
+    <string name="msg_preparing_files">फ़ाइलें तैयार की जा रही हैं…</string>
+    <string name="msg_pick_error">फ़ाइल नहीं भेजी जा सकी: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX इस प्रकार की फ़ाइल नहीं खोल सकता</string>
+    <string name="msg_saved_copy_downloads">मूल फ़ाइल केवल-पढ़ने योग्य है, इसलिए एक कॉपी डाउनलोड में सहेजी गई: %1$s</string>
+    <string name="action_add_to_home">होम स्क्रीन पर जोड़ें</string>
+    <string name="msg_shortcut_unsupported">आपका लॉन्चर शॉर्टकट का समर्थन नहीं करता</string>
+    <string name="msg_folder_unavailable">यह फ़ोल्डर अब उपलब्ध नहीं है</string>
 </resources>

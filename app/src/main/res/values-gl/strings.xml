@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Non se puido abrir a aplicación</string>
     <string name="msg_open_app_info_error">Non se puido abrir a información da aplicación</string>
     <string name="msg_uninstall_error">Non se puido iniciar a desinstalación</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Gardar en LibreCX</string>
+    <string name="import_hint">%1$d elemento(s) doutra app — abre un cartafol e toca Gardar aquí</string>
+    <string name="action_save_here_count">Gardar aquí (%1$d)</string>
+    <string name="action_choose_folder">Escoller cartafol</string>
+    <string name="msg_saving_to">Gardando en %1$s</string>
+    <string name="msg_saved_items_to">%1$d elemento(s) gardados en %2$s</string>
+    <string name="msg_nothing_to_save">Non hai nada que gardar</string>
+    <string name="msg_blocked_uri">Por seguridade, este ficheiro non se pode abrir</string>
+    <string name="shared_text_name">Texto compartido</string>
+    <string name="msg_saf_write_error">Non se puido escribir neste cartafol</string>
+    <string name="picker_title_single">Selecciona un ficheiro</string>
+    <string name="picker_title_multiple">Selecciona un ou varios ficheiros</string>
+    <string name="picker_requested_by">Para %1$s</string>
+    <string name="action_select_count">Seleccionar (%1$d)</string>
+    <string name="msg_preparing_files">Preparando ficheiros…</string>
+    <string name="msg_pick_error">Non se puido enviar o ficheiro: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX non pode abrir este tipo de ficheiro</string>
+    <string name="msg_saved_copy_downloads">O orixinal é de só lectura; gardouse unha copia en Descargas: %1$s</string>
+    <string name="action_add_to_home">Engadir á pantalla de inicio</string>
+    <string name="msg_shortcut_unsupported">O teu launcher non admite atallos</string>
+    <string name="msg_folder_unavailable">Este cartafol xa non está dispoñible</string>
 </resources>

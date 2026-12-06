@@ -1,11 +1,13 @@
 package org.librecx.explorer
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -13,10 +15,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
@@ -27,7 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.launch
 import org.librecx.explorer.data.model.ClipboardOperation
 import org.librecx.explorer.data.model.NetworkLocation
 import org.librecx.explorer.data.model.NetworkProtocol
@@ -35,6 +46,7 @@ import org.librecx.explorer.ui.components.ArchivePreviewDialog
 import org.librecx.explorer.ui.components.BuiltInMediaPlayerDialog
 import org.librecx.explorer.ui.components.CxConflictResolutionDialog
 import org.librecx.explorer.ui.components.CxOperationProgressDialog
+import org.librecx.explorer.ui.components.CxPickerBanner
 import org.librecx.explorer.ui.components.ImageViewerDialog
 import org.librecx.explorer.ui.components.PropertiesBottomSheet
 import org.librecx.explorer.ui.components.TextEditorDialog
@@ -45,20 +57,40 @@ import org.librecx.explorer.ui.screens.FileBrowserScreen
 import org.librecx.explorer.ui.screens.HomeScreen
 import org.librecx.explorer.ui.screens.RecycleBinScreen
 import org.librecx.explorer.ui.screens.SettingsScreen
+import org.librecx.explorer.ui.state.ExternalEvent
+import org.librecx.explorer.ui.state.ExternalSessionMode
 import org.librecx.explorer.ui.state.MainViewModel
 import org.librecx.explorer.ui.state.ScreenDestination
 import org.librecx.explorer.ui.theme.LibreCxTheme
 import java.io.File
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+
+    /** Entry points opened by other apps run as separate activities with their own session. */
+    protected open val sessionMode: ExternalSessionMode = ExternalSessionMode.NORMAL
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        viewModel.handleIncomingIntent(intent)
+        viewModel.startSession(sessionMode)
+        viewModel.handleLaunchIntent(intent, callerAppLabel())
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                viewModel.externalEvents.collect { event ->
+                    when (event) {
+                        is ExternalEvent.Finish -> {
+                            event.message?.let { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() }
+                            setResult(event.resultCode, event.data)
+                            finish()
+                        }
+                    }
+                }
+            }
+        }
 
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -77,8 +109,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        viewModel.handleIncomingIntent(intent)
+        viewModel.handleIncomingIntent(intent, callerAppLabel())
     }
+
+    /** Name of the app that asked us to pick a file, shown in the picker banner. */
+    private fun callerAppLabel(): String? = runCatching {
+        val pkg = callingActivity?.packageName ?: return null
+        if (pkg == packageName) return null
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrNull()
 
     override fun onResume() {
         super.onResume()
@@ -95,6 +134,21 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+}
+
+/** Share → "Save to LibreCX" (CX Explorer SaveToActivity). */
+class SaveToActivity : MainActivity() {
+    override val sessionMode = ExternalSessionMode.SAVE_TO
+}
+
+/** GET_CONTENT / OPEN_DOCUMENT / PICK file picker for other apps (CX Explorer PickerActivity). */
+class PickerActivity : MainActivity() {
+    override val sessionMode = ExternalSessionMode.PICKER
+}
+
+/** "Open with LibreCX" for files coming from other apps (CX Explorer file launcher and viewers). */
+class OpenWithActivity : MainActivity() {
+    override val sessionMode = ExternalSessionMode.VIEWER
 }
 
 @Composable
@@ -121,6 +175,8 @@ private fun LibreCxRoot(
     }
 
     LaunchedEffect(Unit) {
+        // Opening a single file shared by another app needs no storage permission prompt.
+        if (uiState.sessionMode == ExternalSessionMode.VIEWER) return@LaunchedEffect
         val perms = buildList {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 add(Manifest.permission.READ_MEDIA_IMAGES)
@@ -162,208 +218,234 @@ private fun LibreCxRoot(
     }
 
     LaunchedEffect(Unit) {
-        viewModel.messages.collect { message -> snackbarHostState.showSnackbar(message) }
+        viewModel.messages.collect { message ->
+            if (uiState.sessionMode == ExternalSessionMode.VIEWER) {
+                // The viewer window closes as soon as the file is closed, so a snackbar would vanish.
+                Toast.makeText(appContext, message, Toast.LENGTH_LONG).show()
+            } else {
+                snackbarHostState.showSnackbar(message)
+            }
+        }
     }
 
     BackHandler(enabled = viewModel.canNavigateBack()) {
         viewModel.navigateBack()
     }
 
+    val pickRequest = uiState.pickRequest
+    val isViewerSession = uiState.sessionMode == ExternalSessionMode.VIEWER
     Box(modifier = Modifier.fillMaxSize()) {
-        when (val dest = uiState.destination) {
-            ScreenDestination.Home -> HomeScreen(
-                selectedTab = uiState.selectedTab,
-                hasAllFilesAccess = uiState.hasAllFilesAccess,
-                volumes = uiState.storageVolumes,
-                breakdown = uiState.quickBreakdown,
-                librarySummaries = uiState.librarySummaries,
-                trashCount = uiState.trashCount,
-                trashTotalBytes = uiState.trashTotalBytes,
-                ftpState = ftpState,
-                bookmarks = bookmarks,
-                networkLocations = networkLocations,
-                discoveredHosts = uiState.discoveredHosts,
-                isScanningLan = uiState.isScanningLan,
-                clipboard = uiState.clipboard,
-                onSelectTab = { viewModel.selectTab(it) },
-                onRefresh = { viewModel.refreshDashboard(force = true) },
-                onGlobalSearch = { viewModel.openGlobalSearch() },
-                onOpenSettings = { viewModel.openSettings() },
-                onRequestAllFilesAccess = onRequestAllFilesAccess,
-                onOpenVolume = { viewModel.openLocalDirectory(it.path) },
-                onOpenPrimaryStorage = { viewModel.openPrimaryStorage() },
-                onOpenDownloads = { viewModel.openDownloads() },
-                onOpenApps = { viewModel.openApps() },
-                onOpenRecycleBin = { viewModel.openRecycleBin() },
-                onOpenAnalyzer = { viewModel.openAnalyzer() },
-                onOpenAccessFromNetwork = { viewModel.openAccessFromNetwork() },
-                onOpenPath = { viewModel.openLocalDirectory(it) },
-                onSelectLibraryCategory = { viewModel.openLibraryCategory(it) },
-                onOpenNetworkLocation = { viewModel.openRemoteLocation(it) },
-                onSaveNetworkLocation = { viewModel.saveNetworkLocation(it) },
-                onDeleteNetworkLocation = { viewModel.deleteNetworkLocation(it) },
-                onAddSafCloudProvider = { safTreeLauncher.launch(null) },
-                onScanLan = { viewModel.scanLan() },
-                onCancelClipboard = { viewModel.clearClipboard() }
-            )
-
-            is ScreenDestination.LocalBrowser,
-            is ScreenDestination.LibraryCategoryView,
-            is ScreenDestination.SafBrowser,
-            is ScreenDestination.RemoteBrowser -> {
-                val isBookmarked = dest is ScreenDestination.LocalBrowser && bookmarks.any { it.path == dest.path }
-                val folderOverride = (dest as? ScreenDestination.LocalBrowser)?.let { folderViewPrefs[it.path] }
-                val effectiveSettings = if (folderOverride != null) {
-                    settings.copy(
-                        viewMode = folderOverride.viewMode,
-                        sortField = folderOverride.sortField,
-                        sortOrder = folderOverride.sortOrder
-                    )
-                } else settings
-                FileBrowserScreen(
-                    destination = dest,
-                    rootPath = primaryRootPath,
-                    items = uiState.browserItems,
-                    mediaFolderGroups = uiState.mediaFolderGroups,
-                    libraryGroupedByFolder = uiState.libraryGroupedByFolder,
-                    currentPathSpace = uiState.currentPathSpace,
-                    isLoading = uiState.isBrowserLoading,
-                    error = uiState.browserError,
-                    settings = effectiveSettings,
-                    selectedPaths = uiState.selectedPaths,
-                    clipboard = uiState.clipboard,
-                    isBookmarked = isBookmarked,
-                    isSearchActive = uiState.isSearchActive,
-                    searchQuery = uiState.searchQuery,
-                    searchFilter = uiState.searchFilter,
-                    isRecursiveSearch = uiState.isRecursiveSearch,
-                    onNavigateBack = { viewModel.navigateBack() },
-                    onNavigateUp = { viewModel.navigateUpOneLevel() },
-                    onGoHome = { viewModel.goHome() },
-                    onNavigateLocalPath = { viewModel.openLocalDirectory(it, pushToStack = false) },
-                    onNavigateRemotePath = { path ->
-                        if (dest is ScreenDestination.RemoteBrowser) {
-                            viewModel.openRemoteLocation(dest.location, path, pushToStack = false)
-                        }
-                    },
-                    onOpenMediaFolder = { viewModel.openLibraryMediaFolder(it) },
-                    onToggleLibraryGrouping = { viewModel.toggleLibraryGrouping(it) },
-                    onFileClick = { viewModel.onFileClick(it) },
-                    onFileLongClick = { viewModel.toggleSelection(it.path) },
-                    onFileProperties = { viewModel.showProperties(it) },
-                    onCurrentFolderProperties = { viewModel.showCurrentFolderProperties() },
-                    onAnalyzeCurrentFolder = { viewModel.openAnalyzer(it) },
-                    onSelectAll = { viewModel.selectAll() },
-                    onSelectRange = { viewModel.selectRange() },
-                    onClearSelection = { viewModel.clearSelection() },
-                    hasFolderViewOverride = folderOverride != null,
-                    onUpdateViewMode = { mode, folderOnly -> viewModel.updateViewMode(mode, folderOnly) },
-                    onUpdateGridColumns = { viewModel.updateGridColumns(it) },
-                    onUpdateHideGridFilename = { viewModel.updateHideGridFilename(it) },
-                    onUpdateShowThumbnails = { viewModel.updateShowThumbnails(it) },
-                    onUpdateSort = { f, o, folderOnly -> viewModel.updateSort(f, o, folderOnly) },
-                    onUpdateShowHidden = { viewModel.updateShowHidden(it) },
-                    onUpdateFoldersFirst = { viewModel.updateFoldersFirst(it) },
-                    onResetFolderViewOverride = { viewModel.resetCurrentFolderViewOverride() },
-                    onToggleBookmarkCurrent = { viewModel.toggleBookmarkCurrentFolder() },
-                    onBookmarkFolder = { viewModel.toggleBookmarkFolder(it.path) },
-                    onRefresh = { viewModel.refreshCurrentBrowser() },
-                    onOpenSettings = { viewModel.openSettings() },
-                    onSetSearchActive = { viewModel.setSearchActive(it) },
-                    onUpdateSearch = { q, rec, filter -> viewModel.updateSearch(q, rec, filter) },
-                    onCreateFolder = { viewModel.createNewFolder(it) },
-                    onCreateFile = { viewModel.createNewFile(it) },
-                    onCopy = { viewModel.copySelectedToClipboard(ClipboardOperation.COPY) },
-                    onMove = { viewModel.copySelectedToClipboard(ClipboardOperation.MOVE) },
-                    onPaste = { viewModel.pasteClipboardHere() },
-                    onCancelClipboard = { viewModel.clearClipboard() },
-                    onRenameSingle = { viewModel.renameSingleSelected(it) },
-                    onBatchRename = { viewModel.batchRenameSelected(it) },
-                    onDelete = { permanent -> viewModel.deleteSelected(permanent) },
-                    onShare = { viewModel.shareSelectedItems() },
-                    onCompressAndShare = { viewModel.compressAndShareSelected() },
-                    onOpenWith = { viewModel.openItemWithExternalApp(it) },
-                    onOpenAs = { item, mime -> viewModel.openItemWithExternalApp(item, mime) },
-                    onEditAsText = { viewModel.editItemAsText(it) },
-                    onOpenParentLocation = { viewModel.openParentLocation(it) },
-                    onToggleHideSelected = { viewModel.toggleHideSelected() },
-                    onCompress = { name, pass -> viewModel.compressSelected(name, pass) },
-                    onExtractArchive = { item, sub -> viewModel.extractArchiveFile(File(item.path), sub) },
-                    onCopiedMessage = { viewModel.emitMessage(it) },
-                    openLocations = uiState.openLocations,
-                    onSwitchOpenLocation = { viewModel.switchToOpenLocation(it) },
-                    onRemoveOpenLocation = { viewModel.removeOpenLocation(it) },
-                    onDownloadRemoteSelected = { viewModel.downloadSelectedRemoteToDownloads() }
-                )
+        Column(modifier = if (pickRequest != null) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()) {
+            if (pickRequest != null) {
+                CxPickerBanner(request = pickRequest, onCancel = { viewModel.cancelExternalSession() })
             }
+            Box(modifier = Modifier.weight(1f)) {
+                when (val dest = uiState.destination) {
+                    ScreenDestination.Home -> if (isViewerSession) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (uiState.isPreparingExternal && uiState.operationProgress == null) CircularProgressIndicator()
+                        }
+                    } else HomeScreen(
+                        selectedTab = uiState.selectedTab,
+                        hasAllFilesAccess = uiState.hasAllFilesAccess,
+                        volumes = uiState.storageVolumes,
+                        breakdown = uiState.quickBreakdown,
+                        librarySummaries = uiState.librarySummaries,
+                        trashCount = uiState.trashCount,
+                        trashTotalBytes = uiState.trashTotalBytes,
+                        ftpState = ftpState,
+                        bookmarks = bookmarks,
+                        networkLocations = networkLocations,
+                        discoveredHosts = uiState.discoveredHosts,
+                        isScanningLan = uiState.isScanningLan,
+                        clipboard = uiState.clipboard,
+                        onSelectTab = { viewModel.selectTab(it) },
+                        onRefresh = { viewModel.refreshDashboard(force = true) },
+                        onGlobalSearch = { viewModel.openGlobalSearch() },
+                        onOpenSettings = { viewModel.openSettings() },
+                        onRequestAllFilesAccess = onRequestAllFilesAccess,
+                        onOpenVolume = { viewModel.openLocalDirectory(it.path) },
+                        onOpenPrimaryStorage = { viewModel.openPrimaryStorage() },
+                        onOpenDownloads = { viewModel.openDownloads() },
+                        onOpenApps = { viewModel.openApps() },
+                        onOpenRecycleBin = { viewModel.openRecycleBin() },
+                        onOpenAnalyzer = { viewModel.openAnalyzer() },
+                        onOpenAccessFromNetwork = { viewModel.openAccessFromNetwork() },
+                        onOpenPath = { viewModel.openLocalDirectory(it) },
+                        onSelectLibraryCategory = { viewModel.openLibraryCategory(it) },
+                        onOpenNetworkLocation = { viewModel.openRemoteLocation(it) },
+                        onSaveNetworkLocation = { viewModel.saveNetworkLocation(it) },
+                        onDeleteNetworkLocation = { viewModel.deleteNetworkLocation(it) },
+                        onAddSafCloudProvider = { safTreeLauncher.launch(null) },
+                        onScanLan = { viewModel.scanLan() },
+                        onCancelClipboard = { viewModel.clearClipboard() }
+                    )
 
-            ScreenDestination.AccessFromNetwork -> AccessFromNetworkScreen(
-                settings = settings,
-                ftpState = ftpState,
-                onBack = { viewModel.navigateBack() },
-                onToggleServer = { mode, port, anon, user, pass, ro ->
-                    viewModel.startOrStopFtpServer(mode, port, anon, user, pass, ro)
-                },
-                onSaveConfig = { port, anon, user, pass, ro -> viewModel.updateFtpSettings(port, anon, user, pass, ro) },
-                onCopiedUrl = { viewModel.emitMessage(it) }
-            )
+                    is ScreenDestination.LocalBrowser,
+                    is ScreenDestination.LibraryCategoryView,
+                    is ScreenDestination.SafBrowser,
+                    is ScreenDestination.RemoteBrowser -> {
+                        val isBookmarked = dest is ScreenDestination.LocalBrowser && bookmarks.any { it.path == dest.path }
+                        val folderOverride = (dest as? ScreenDestination.LocalBrowser)?.let { folderViewPrefs[it.path] }
+                        val effectiveSettings = if (folderOverride != null) {
+                            settings.copy(
+                                viewMode = folderOverride.viewMode,
+                                sortField = folderOverride.sortField,
+                                sortOrder = folderOverride.sortOrder
+                            )
+                        } else settings
+                        FileBrowserScreen(
+                            destination = dest,
+                            rootPath = primaryRootPath,
+                            items = uiState.browserItems,
+                            mediaFolderGroups = uiState.mediaFolderGroups,
+                            libraryGroupedByFolder = uiState.libraryGroupedByFolder,
+                            currentPathSpace = uiState.currentPathSpace,
+                            isLoading = uiState.isBrowserLoading,
+                            error = uiState.browserError,
+                            settings = effectiveSettings,
+                            selectedPaths = uiState.selectedPaths,
+                            clipboard = uiState.clipboard,
+                            isBookmarked = isBookmarked,
+                            isSearchActive = uiState.isSearchActive,
+                            searchQuery = uiState.searchQuery,
+                            searchFilter = uiState.searchFilter,
+                            isRecursiveSearch = uiState.isRecursiveSearch,
+                            onNavigateBack = { viewModel.navigateBack() },
+                            onNavigateUp = { viewModel.navigateUpOneLevel() },
+                            onGoHome = { viewModel.goHome() },
+                            onNavigateLocalPath = { viewModel.openLocalDirectory(it, pushToStack = false) },
+                            onNavigateRemotePath = { path ->
+                                if (dest is ScreenDestination.RemoteBrowser) {
+                                    viewModel.openRemoteLocation(dest.location, path, pushToStack = false)
+                                }
+                            },
+                            onOpenMediaFolder = { viewModel.openLibraryMediaFolder(it) },
+                            onToggleLibraryGrouping = { viewModel.toggleLibraryGrouping(it) },
+                            onFileClick = { viewModel.onFileClick(it) },
+                            onFileLongClick = { viewModel.onFileLongClick(it) },
+                            onFileProperties = { viewModel.showProperties(it) },
+                            onCurrentFolderProperties = { viewModel.showCurrentFolderProperties() },
+                            onAnalyzeCurrentFolder = { viewModel.openAnalyzer(it) },
+                            onSelectAll = { viewModel.selectAll() },
+                            onSelectRange = { viewModel.selectRange() },
+                            onClearSelection = { viewModel.clearSelection() },
+                            hasFolderViewOverride = folderOverride != null,
+                            onUpdateViewMode = { mode, folderOnly -> viewModel.updateViewMode(mode, folderOnly) },
+                            onUpdateGridColumns = { viewModel.updateGridColumns(it) },
+                            onUpdateHideGridFilename = { viewModel.updateHideGridFilename(it) },
+                            onUpdateShowThumbnails = { viewModel.updateShowThumbnails(it) },
+                            onUpdateSort = { f, o, folderOnly -> viewModel.updateSort(f, o, folderOnly) },
+                            onUpdateShowHidden = { viewModel.updateShowHidden(it) },
+                            onUpdateFoldersFirst = { viewModel.updateFoldersFirst(it) },
+                            onResetFolderViewOverride = { viewModel.resetCurrentFolderViewOverride() },
+                            onToggleBookmarkCurrent = { viewModel.toggleBookmarkCurrentFolder() },
+                            onBookmarkFolder = { viewModel.toggleBookmarkFolder(it.path) },
+                            onRefresh = { viewModel.refreshCurrentBrowser() },
+                            onOpenSettings = { viewModel.openSettings() },
+                            onSetSearchActive = { viewModel.setSearchActive(it) },
+                            onUpdateSearch = { q, rec, filter -> viewModel.updateSearch(q, rec, filter) },
+                            onCreateFolder = { viewModel.createNewFolder(it) },
+                            onCreateFile = { viewModel.createNewFile(it) },
+                            onCopy = { viewModel.copySelectedToClipboard(ClipboardOperation.COPY) },
+                            onMove = { viewModel.copySelectedToClipboard(ClipboardOperation.MOVE) },
+                            onPaste = { viewModel.pasteClipboardHere() },
+                            onCancelClipboard = { viewModel.clearClipboard() },
+                            onRenameSingle = { viewModel.renameSingleSelected(it) },
+                            onBatchRename = { viewModel.batchRenameSelected(it) },
+                            onDelete = { permanent -> viewModel.deleteSelected(permanent) },
+                            onShare = { viewModel.shareSelectedItems() },
+                            onCompressAndShare = { viewModel.compressAndShareSelected() },
+                            onOpenWith = { viewModel.openItemWithExternalApp(it) },
+                            onOpenAs = { item, mime -> viewModel.openItemWithExternalApp(item, mime) },
+                            onEditAsText = { viewModel.editItemAsText(it) },
+                            onOpenParentLocation = { viewModel.openParentLocation(it) },
+                            onToggleHideSelected = { viewModel.toggleHideSelected() },
+                            onCompress = { name, pass -> viewModel.compressSelected(name, pass) },
+                            onExtractArchive = { item, sub -> viewModel.extractArchiveFile(File(item.path), sub) },
+                            onCopiedMessage = { viewModel.emitMessage(it) },
+                            openLocations = uiState.openLocations,
+                            onSwitchOpenLocation = { viewModel.switchToOpenLocation(it) },
+                            onRemoveOpenLocation = { viewModel.removeOpenLocation(it) },
+                            onDownloadRemoteSelected = { viewModel.downloadSelectedRemoteToDownloads() },
+                            pickRequest = pickRequest,
+                            onConfirmPick = { viewModel.confirmPickSelection() },
+                            onAddToHomeScreen = { viewModel.pinFolderShortcut(it) }
+                        )
+                    }
 
-            ScreenDestination.Apps -> AppsScreen(
-                apps = uiState.apps,
-                apkFiles = uiState.apkFiles,
-                showSystemApps = uiState.showSystemApps,
-                hasUsageAccess = uiState.hasUsageAccess,
-                isLoading = uiState.isAppsLoading,
-                onBack = { viewModel.navigateBack() },
-                onRefreshApps = { viewModel.loadInstalledApps() },
-                onToggleSystemApps = { viewModel.toggleShowSystemApps(it) },
-                onLaunch = { viewModel.launchApp(it) },
-                onBackupApk = { viewModel.backupAppApk(it) },
-                onBackupMultipleApks = { viewModel.backupMultipleApks(it) },
-                onShareAppApks = { viewModel.shareAppApks(it) },
-                onOpenInfo = { viewModel.openAppSystemInfo(it) },
-                onOpenApkFile = { viewModel.installOrOpenApk(it) },
-                onMessage = { viewModel.emitMessage(it) }
-            )
+                    ScreenDestination.AccessFromNetwork -> AccessFromNetworkScreen(
+                        settings = settings,
+                        ftpState = ftpState,
+                        onBack = { viewModel.navigateBack() },
+                        onToggleServer = { mode, port, anon, user, pass, ro ->
+                            viewModel.startOrStopFtpServer(mode, port, anon, user, pass, ro)
+                        },
+                        onSaveConfig = { port, anon, user, pass, ro -> viewModel.updateFtpSettings(port, anon, user, pass, ro) },
+                        onCopiedUrl = { viewModel.emitMessage(it) }
+                    )
 
-            ScreenDestination.RecycleBin -> RecycleBinScreen(
-                items = uiState.trashItems,
-                totalBytes = uiState.trashTotalBytes,
-                systemTrashItems = uiState.systemTrashItems,
-                onBack = { viewModel.navigateBack() },
-                onRestore = { viewModel.restoreTrashItem(it) },
-                onDeletePermanently = { viewModel.deleteTrashItemPermanently(it) },
-                onEmptyTrash = { viewModel.emptyTrash() },
-                onRefreshSystemTrash = { viewModel.loadSystemTrash() }
-            )
+                    ScreenDestination.Apps -> AppsScreen(
+                        apps = uiState.apps,
+                        apkFiles = uiState.apkFiles,
+                        showSystemApps = uiState.showSystemApps,
+                        hasUsageAccess = uiState.hasUsageAccess,
+                        isLoading = uiState.isAppsLoading,
+                        onBack = { viewModel.navigateBack() },
+                        onRefreshApps = { viewModel.loadInstalledApps() },
+                        onToggleSystemApps = { viewModel.toggleShowSystemApps(it) },
+                        onLaunch = { viewModel.launchApp(it) },
+                        onBackupApk = { viewModel.backupAppApk(it) },
+                        onBackupMultipleApks = { viewModel.backupMultipleApks(it) },
+                        onShareAppApks = { viewModel.shareAppApks(it) },
+                        onOpenInfo = { viewModel.openAppSystemInfo(it) },
+                        onOpenApkFile = { viewModel.installOrOpenApk(it) },
+                        onMessage = { viewModel.emitMessage(it) }
+                    )
 
-            ScreenDestination.Analyzer -> AnalyzerScreen(
-                result = uiState.analysis,
-                onBack = { viewModel.navigateBack() },
-                onRescan = { viewModel.runStorageAnalysis() },
-                onOpenFolder = { viewModel.openLocalDirectory(it) },
-                onCleanFiles = { files, label -> viewModel.cleanFilesFromAnalyzer(files, label) }
-            )
+                    ScreenDestination.RecycleBin -> RecycleBinScreen(
+                        items = uiState.trashItems,
+                        totalBytes = uiState.trashTotalBytes,
+                        systemTrashItems = uiState.systemTrashItems,
+                        onBack = { viewModel.navigateBack() },
+                        onRestore = { viewModel.restoreTrashItem(it) },
+                        onDeletePermanently = { viewModel.deleteTrashItemPermanently(it) },
+                        onEmptyTrash = { viewModel.emptyTrash() },
+                        onRefreshSystemTrash = { viewModel.loadSystemTrash() }
+                    )
 
-            ScreenDestination.Settings -> SettingsScreen(
-                settings = settings,
-                hasAllFilesAccess = uiState.hasAllFilesAccess,
-                onBack = { viewModel.navigateBack() },
-                onThemeModeChange = { viewModel.updateThemeMode(it) },
-                onDynamicColorChange = { viewModel.updateDynamicColor(it) },
-                onViewModeChange = { viewModel.updateViewMode(it) },
-                onShowHiddenChange = { viewModel.updateShowHidden(it) },
-                onShowThumbnailsChange = { viewModel.updateShowThumbnails(it) },
-                onHideGridFilenameChange = { viewModel.updateHideGridFilename(it) },
-                onUseRecycleBinChange = { viewModel.updateUseRecycleBin(it) },
-                onShowRecycleConfirmChange = { viewModel.updateShowRecycleConfirm(it) },
-                onFoldersFirstChange = { viewModel.updateFoldersFirst(it) },
-                onInternalImageViewerChange = { viewModel.updateInternalImageViewer(it) },
-                onInternalVideoPlayerChange = { viewModel.updateInternalVideoPlayer(it) },
-                onInternalMusicPlayerChange = { viewModel.updateInternalMusicPlayer(it) },
-                onInternalTextEditorChange = { viewModel.updateInternalTextEditor(it) },
-                onRequestAllFilesAccess = onRequestAllFilesAccess
-            )
+                    ScreenDestination.Analyzer -> AnalyzerScreen(
+                        result = uiState.analysis,
+                        onBack = { viewModel.navigateBack() },
+                        onRescan = { viewModel.runStorageAnalysis() },
+                        onOpenFolder = { viewModel.openLocalDirectory(it) },
+                        onCleanFiles = { files, label -> viewModel.cleanFilesFromAnalyzer(files, label) }
+                    )
+
+                    ScreenDestination.Settings -> SettingsScreen(
+                        settings = settings,
+                        hasAllFilesAccess = uiState.hasAllFilesAccess,
+                        onBack = { viewModel.navigateBack() },
+                        onThemeModeChange = { viewModel.updateThemeMode(it) },
+                        onDynamicColorChange = { viewModel.updateDynamicColor(it) },
+                        onViewModeChange = { viewModel.updateViewMode(it) },
+                        onShowHiddenChange = { viewModel.updateShowHidden(it) },
+                        onShowThumbnailsChange = { viewModel.updateShowThumbnails(it) },
+                        onHideGridFilenameChange = { viewModel.updateHideGridFilename(it) },
+                        onUseRecycleBinChange = { viewModel.updateUseRecycleBin(it) },
+                        onShowRecycleConfirmChange = { viewModel.updateShowRecycleConfirm(it) },
+                        onFoldersFirstChange = { viewModel.updateFoldersFirst(it) },
+                        onInternalImageViewerChange = { viewModel.updateInternalImageViewer(it) },
+                        onInternalVideoPlayerChange = { viewModel.updateInternalVideoPlayer(it) },
+                        onInternalMusicPlayerChange = { viewModel.updateInternalMusicPlayer(it) },
+                        onInternalTextEditorChange = { viewModel.updateInternalTextEditor(it) },
+                        onRequestAllFilesAccess = onRequestAllFilesAccess
+                    )
+                }
+            }
         }
 
         // Global overlays, viewers, conflict resolution & progress dialogs

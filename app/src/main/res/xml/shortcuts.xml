@@ -36,4 +36,9 @@
             <extra android:name="section" android:value="analyzer" />
         </intent>
     </shortcut>
+    <!-- Direct Share: bookmarked folders appear in the share sheet as "save here" targets -->
+    <share-target android:targetClass="org.librecx.explorer.SaveToActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="org.librecx.explorer.category.SAVE_TO_FOLDER" />
+    </share-target>
 </shortcuts>

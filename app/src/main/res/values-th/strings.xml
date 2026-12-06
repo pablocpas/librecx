@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">ไม่สามารถเปิดแอปได้</string>
     <string name="msg_open_app_info_error">ไม่สามารถเปิดข้อมูลแอปได้</string>
     <string name="msg_uninstall_error">ไม่สามารถเริ่มการถอนการติดตั้งได้</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">บันทึกไปยัง LibreCX</string>
+    <string name="import_hint">%1$d รายการจากแอปอื่น — เปิดโฟลเดอร์แล้วแตะบันทึกที่นี่</string>
+    <string name="action_save_here_count">บันทึกที่นี่ (%1$d)</string>
+    <string name="action_choose_folder">เลือกโฟลเดอร์</string>
+    <string name="msg_saving_to">กำลังบันทึกไปยัง %1$s</string>
+    <string name="msg_saved_items_to">บันทึก %1$d รายการไปยัง %2$s แล้ว</string>
+    <string name="msg_nothing_to_save">ไม่มีอะไรให้บันทึก</string>
+    <string name="msg_blocked_uri">ไม่สามารถเปิดไฟล์นี้ได้ด้วยเหตุผลด้านความปลอดภัย</string>
+    <string name="shared_text_name">ข้อความที่แชร์</string>
+    <string name="msg_saf_write_error">ไม่สามารถเขียนลงในโฟลเดอร์นี้</string>
+    <string name="picker_title_single">เลือกไฟล์</string>
+    <string name="picker_title_multiple">เลือกไฟล์อย่างน้อยหนึ่งไฟล์</string>
+    <string name="picker_requested_by">สำหรับ %1$s</string>
+    <string name="action_select_count">เลือก (%1$d)</string>
+    <string name="msg_preparing_files">กำลังเตรียมไฟล์…</string>
+    <string name="msg_pick_error">ไม่สามารถส่งไฟล์: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX ไม่สามารถเปิดไฟล์ประเภทนี้</string>
+    <string name="msg_saved_copy_downloads">ไฟล์ต้นฉบับเป็นแบบอ่านอย่างเดียว จึงบันทึกสำเนาไว้ในดาวน์โหลด: %1$s</string>
+    <string name="action_add_to_home">เพิ่มไปยังหน้าจอหลัก</string>
+    <string name="msg_shortcut_unsupported">ตัวเรียกใช้งานของคุณไม่รองรับทางลัด</string>
+    <string name="msg_folder_unavailable">โฟลเดอร์นี้ไม่พร้อมใช้งานแล้ว</string>
 </resources>

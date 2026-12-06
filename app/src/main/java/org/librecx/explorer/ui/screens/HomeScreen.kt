@@ -176,7 +176,8 @@ fun HomeScreen(
                     canCreateFolder = false,
                     onPaste = onOpenPrimaryStorage,
                     onNewFolder = {},
-                    onCancel = onCancelClipboard
+                    onCancel = onCancelClipboard,
+                    isHome = true
                 )
             }
         }

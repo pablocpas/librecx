@@ -537,4 +537,27 @@
     <string name="msg_open_app_error">Не вдалося відкрити програму</string>
     <string name="msg_open_app_info_error">Не вдалося відкрити відомості про програму</string>
     <string name="msg_uninstall_error">Не вдалося розпочати видалення</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Зберегти в LibreCX</string>
+    <string name="import_hint">Елементи з іншого застосунку: %1$d — відкрийте папку й натисніть «Зберегти сюди»</string>
+    <string name="action_save_here_count">Зберегти сюди (%1$d)</string>
+    <string name="action_choose_folder">Вибрати папку</string>
+    <string name="msg_saving_to">Збереження в %1$s</string>
+    <string name="msg_saved_items_to">Збережено в %2$s: %1$d</string>
+    <string name="msg_nothing_to_save">Нічого зберігати</string>
+    <string name="msg_blocked_uri">Цей файл не можна відкрити з міркувань безпеки</string>
+    <string name="shared_text_name">Спільний текст</string>
+    <string name="msg_saf_write_error">Не вдалося записати в цю папку</string>
+    <string name="picker_title_single">Виберіть файл</string>
+    <string name="picker_title_multiple">Виберіть один або кілька файлів</string>
+    <string name="picker_requested_by">Для %1$s</string>
+    <string name="action_select_count">Вибрати (%1$d)</string>
+    <string name="msg_preparing_files">Підготовка файлів…</string>
+    <string name="msg_pick_error">Не вдалося надіслати файл: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX не може відкрити файли цього типу</string>
+    <string name="msg_saved_copy_downloads">Оригінал доступний лише для читання, тому копію збережено в «Завантаження»: %1$s</string>
+    <string name="action_add_to_home">Додати на головний екран</string>
+    <string name="msg_shortcut_unsupported">Ваш лаунчер не підтримує ярлики</string>
+    <string name="msg_folder_unavailable">Ця папка більше недоступна</string>
 </resources>

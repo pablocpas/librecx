@@ -536,4 +536,27 @@
     <string name="msg_open_app_error">No s\'ha pogut obrir l\'aplicació</string>
     <string name="msg_open_app_info_error">No s\'ha pogut obrir la informació de l\'aplicació</string>
     <string name="msg_uninstall_error">No s\'ha pogut iniciar la desinstal·lació</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Desa a LibreCX</string>
+    <string name="import_hint">%1$d element(s) d\'una altra app — obre una carpeta i toca Desa aquí</string>
+    <string name="action_save_here_count">Desa aquí (%1$d)</string>
+    <string name="action_choose_folder">Tria una carpeta</string>
+    <string name="msg_saving_to">S\'està desant a %1$s</string>
+    <string name="msg_saved_items_to">%1$d element(s) desats a %2$s</string>
+    <string name="msg_nothing_to_save">No hi ha res per desar</string>
+    <string name="msg_blocked_uri">Per seguretat, aquest fitxer no es pot obrir</string>
+    <string name="shared_text_name">Text compartit</string>
+    <string name="msg_saf_write_error">No s\'ha pogut escriure en aquesta carpeta</string>
+    <string name="picker_title_single">Selecciona un fitxer</string>
+    <string name="picker_title_multiple">Selecciona un o més fitxers</string>
+    <string name="picker_requested_by">Per a %1$s</string>
+    <string name="action_select_count">Selecciona (%1$d)</string>
+    <string name="msg_preparing_files">S\'estan preparant els fitxers…</string>
+    <string name="msg_pick_error">No s\'ha pogut enviar el fitxer: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX no pot obrir aquest tipus de fitxer</string>
+    <string name="msg_saved_copy_downloads">L\'original és només de lectura; s\'ha desat una còpia a Baixades: %1$s</string>
+    <string name="action_add_to_home">Afegeix a la pantalla d\'inici</string>
+    <string name="msg_shortcut_unsupported">El teu launcher no admet dreceres</string>
+    <string name="msg_folder_unavailable">Aquesta carpeta ja no està disponible</string>
 </resources>

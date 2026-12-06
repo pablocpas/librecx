@@ -40,10 +40,12 @@ import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ViewList
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.BookmarkAdd
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -68,6 +70,7 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.VideoFile
@@ -159,6 +162,7 @@ import org.librecx.explorer.data.model.ViewMode
 import org.librecx.explorer.data.repository.FileUtils
 import org.librecx.explorer.ui.state.ArchivePreviewState
 import org.librecx.explorer.ui.state.PropertiesState
+import org.librecx.explorer.ui.state.PickRequest
 import org.librecx.explorer.ui.state.ScreenDestination
 import org.librecx.explorer.ui.theme.CatApksColor
 import org.librecx.explorer.ui.theme.CatAppsColor
@@ -774,9 +778,11 @@ fun CxPasteBottomBar(
     canCreateFolder: Boolean,
     onPaste: () -> Unit,
     onNewFolder: () -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    isHome: Boolean = false
 ) {
-    val verb = stringResource(if (clipboard.operation == ClipboardOperation.COPY) R.string.action_copy else R.string.action_move)
+    val isImport = clipboard.operation == ClipboardOperation.IMPORT
+    val verb = stringResource(if (clipboard.operation == ClipboardOperation.MOVE) R.string.action_move else R.string.action_copy)
     Surface(
         tonalElevation = 6.dp,
         shadowElevation = 8.dp,
@@ -816,17 +822,106 @@ fun CxPasteBottomBar(
                     onClick = onPaste,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(20.dp))
+                    val (icon, label) = when {
+                        isImport && isHome -> Icons.Rounded.FolderOpen to stringResource(R.string.action_choose_folder)
+                        isImport -> Icons.Rounded.SaveAlt to stringResource(R.string.action_save_here_count, clipboard.items.size)
+                        else -> Icons.Rounded.ContentPaste to stringResource(R.string.action_paste_count, clipboard.items.size)
+                    }
+                    Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(stringResource(R.string.action_paste_count, clipboard.items.size), style = MaterialTheme.typography.labelLarge)
+                    Text(label, style = MaterialTheme.typography.labelLarge)
                 }
             }
             Text(
-                text = stringResource(R.string.clipboard_hint, verb, clipboard.items.size),
+                text = if (isImport) {
+                    val names = clipboard.items.joinToString(", ") { it.name }
+                    stringResource(R.string.import_hint, clipboard.items.size) + "\n" + names
+                } else {
+                    stringResource(R.string.clipboard_hint, verb, clipboard.items.size)
+                },
+                maxLines = if (isImport) 3 else Int.MAX_VALUE,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp)
             )
+        }
+    }
+}
+
+/**
+ * Banner shown on every screen while LibreCX works as a file picker for another app
+ * (CX Explorer PickerActivity parity). Closing it cancels the request.
+ */
+@Composable
+fun CxPickerBanner(request: PickRequest, onCancel: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(
+                Icons.Rounded.AttachFile,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = stringResource(
+                        if (request.allowMultiple) R.string.picker_title_multiple else R.string.picker_title_single
+                    ),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                request.callerLabel?.let { caller ->
+                    Text(
+                        text = stringResource(R.string.picker_requested_by, caller),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            IconButton(onClick = onCancel) {
+                Icon(
+                    Icons.Rounded.Close,
+                    contentDescription = stringResource(R.string.action_cancel),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+        }
+    }
+}
+
+/** Bottom bar that confirms a multi-file selection in picker mode. */
+@Composable
+fun CxPickConfirmBar(selectedCount: Int, onConfirm: () -> Unit, onClear: () -> Unit) {
+    Surface(
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 72.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(onClick = onClear, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.action_cancel), style = MaterialTheme.typography.labelLarge)
+            }
+            Button(onClick = onConfirm, enabled = selectedCount > 0, modifier = Modifier.heightIn(min = 48.dp)) {
+                Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(stringResource(R.string.action_select_count, selectedCount), style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }
@@ -1075,7 +1170,8 @@ fun CxSelectionMoreBottomSheet(
     onBookmarkFolder: (FileItem) -> Unit,
     onCopyPath: (String) -> Unit,
     onProperties: (FileItem) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onAddToHomeScreen: (FileItem) -> Unit = {}
 ) {
     val single = selectedItems.singleOrNull()
     val isArchive = !isRemote && single != null && !single.isDirectory && FileUtils.isArchiveFile(single.name)
@@ -1190,6 +1286,13 @@ fun CxSelectionMoreBottomSheet(
                         headlineContent = { Text(stringResource(R.string.browser_add_bookmark)) },
                         leadingContent = { Icon(Icons.Rounded.BookmarkAdd, null) },
                         modifier = Modifier.clickable { onDismiss(); onBookmarkFolder(single) }
+                    )
+                }
+                item {
+                    ListItem(
+                        headlineContent = { Text(stringResource(R.string.action_add_to_home)) },
+                        leadingContent = { Icon(Icons.Rounded.AddToHomeScreen, null) },
+                        modifier = Modifier.clickable { onDismiss(); onAddToHomeScreen(single) }
                     )
                 }
             }

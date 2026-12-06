@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.Analytics
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.BookmarkRemove
@@ -83,6 +84,7 @@ import coil3.compose.AsyncImage
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.BatchRenameSpec
+import org.librecx.explorer.data.model.ClipboardOperation
 import org.librecx.explorer.data.model.ClipboardState
 import org.librecx.explorer.data.model.FileCategory
 import org.librecx.explorer.data.model.FileItem
@@ -99,6 +101,7 @@ import org.librecx.explorer.ui.components.CxOpenAsDialog
 import org.librecx.explorer.ui.components.CxOpenLocationsBottomSheet
 import org.librecx.explorer.ui.components.CxPasteBottomBar
 import org.librecx.explorer.ui.components.CxPathBar
+import org.librecx.explorer.ui.components.CxPickConfirmBar
 import org.librecx.explorer.ui.components.CxSearchFilterSheet
 import org.librecx.explorer.ui.components.CxSelectionMoreBottomSheet
 import org.librecx.explorer.ui.components.CxViewSortBottomSheet
@@ -106,6 +109,7 @@ import org.librecx.explorer.ui.components.FileGridItem
 import org.librecx.explorer.ui.components.FileListItem
 import org.librecx.explorer.ui.components.InputNameDialog
 import org.librecx.explorer.ui.components.SelectionActionBottomBar
+import org.librecx.explorer.ui.state.PickRequest
 import org.librecx.explorer.ui.state.ScreenDestination
 import org.librecx.explorer.ui.theme.CatFolderColor
 import java.io.File
@@ -181,7 +185,10 @@ fun FileBrowserScreen(
     openLocations: List<ScreenDestination> = emptyList(),
     onSwitchOpenLocation: (ScreenDestination) -> Unit = {},
     onRemoveOpenLocation: (ScreenDestination) -> Unit = {},
-    onDownloadRemoteSelected: () -> Unit = {}
+    onDownloadRemoteSelected: () -> Unit = {},
+    pickRequest: PickRequest? = null,
+    onConfirmPick: () -> Unit = {},
+    onAddToHomeScreen: (String) -> Unit = {}
 ) {
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
@@ -203,6 +210,10 @@ fun FileBrowserScreen(
 
     val isLocal = destination is ScreenDestination.LocalBrowser
     val isRemote = destination is ScreenDestination.RemoteBrowser
+    val isSaf = destination is ScreenDestination.SafBrowser
+    val isPicking = pickRequest != null
+    // Files shared from other apps can also be saved straight into cloud/SAF folders.
+    val canReceiveClipboard = isLocal || isRemote || (isSaf && clipboard?.operation == ClipboardOperation.IMPORT)
     val isLibraryRoot = destination is ScreenDestination.LibraryCategoryView && destination.folderPath == null
     val showMediaFolderGroups = isLibraryRoot && libraryGroupedByFolder && !isSearchActive
     val selectionMode = selectedPaths.isNotEmpty()
@@ -216,11 +227,12 @@ fun FileBrowserScreen(
         else -> stringResource(R.string.browser_explorer)
     }
 
-    val filteredItems = remember(items, searchQuery, searchFilter, isRecursiveSearch) {
+    val filteredItems = remember(items, searchQuery, searchFilter, isRecursiveSearch, pickRequest) {
         items.filter { item ->
             val qMatch = searchQuery.isBlank() || isRecursiveSearch || item.name.contains(searchQuery.trim(), ignoreCase = true)
             val fMatch = !searchFilter.isActive || isRecursiveSearch || FileUtils.matchesSearchFilter(item, searchFilter)
-            qMatch && fMatch
+            val pickMatch = pickRequest?.accepts(item) ?: true
+            qMatch && fMatch && pickMatch
         }
     }
 
@@ -340,6 +352,11 @@ fun FileBrowserScreen(
                                         onClick = { showOverflowMenu = false; onToggleBookmarkCurrent() }
                                     )
                                     DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.action_add_to_home)) },
+                                        leadingIcon = { Icon(Icons.Rounded.AddToHomeScreen, null) },
+                                        onClick = { showOverflowMenu = false; onAddToHomeScreen(destination.path) }
+                                    )
+                                    DropdownMenuItem(
                                         text = { Text(stringResource(R.string.browser_analyze_folder)) },
                                         leadingIcon = { Icon(Icons.Rounded.Analytics, null) },
                                         onClick = { showOverflowMenu = false; onAnalyzeCurrentFolder(destination.path) }
@@ -368,10 +385,20 @@ fun FileBrowserScreen(
         },
         bottomBar = {
             Column {
-                if (clipboard != null && !selectionMode && (isLocal || isRemote)) {
+                if (isPicking) {
+                    if (selectionMode) {
+                        CxPickConfirmBar(
+                            selectedCount = selectedPaths.size,
+                            onConfirm = onConfirmPick,
+                            onClear = onClearSelection
+                        )
+                    }
+                    return@Column
+                }
+                if (clipboard != null && !selectionMode && canReceiveClipboard) {
                     CxPasteBottomBar(
                         clipboard = clipboard,
-                        canCreateFolder = true,
+                        canCreateFolder = !isSaf,
                         onPaste = onPaste,
                         onNewFolder = { showNewFolderDialog = true },
                         onCancel = onCancelClipboard
@@ -402,7 +429,7 @@ fun FileBrowserScreen(
             }
         },
         floatingActionButton = {
-            if (!selectionMode && clipboard == null && (isLocal || isRemote)) {
+            if (!selectionMode && clipboard == null && !isPicking && (isLocal || isRemote)) {
                 Box {
                     FloatingActionButton(
                         onClick = {
@@ -694,7 +721,8 @@ fun FileBrowserScreen(
                 onCopiedMessage(pathCopiedClipboardMsg)
             },
             onProperties = onFileProperties,
-            onDismiss = { showSelectionMoreSheet = false }
+            onDismiss = { showSelectionMoreSheet = false },
+            onAddToHomeScreen = { onAddToHomeScreen(it.path) }
         )
     }
 

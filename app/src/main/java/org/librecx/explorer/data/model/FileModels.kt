@@ -64,7 +64,10 @@ enum class LibraryCategory(
 
 enum class ClipboardOperation {
     COPY,
-    MOVE
+    MOVE,
+
+    /** Files shared from another app ("Save to LibreCX"), saved wherever the user taps Save here. */
+    IMPORT
 }
 
 enum class ConflictAction {

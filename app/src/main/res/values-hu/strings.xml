@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Nem sikerült megnyitni az alkalmazást</string>
     <string name="msg_open_app_info_error">Nem sikerült megnyitni az alkalmazásadatokat</string>
     <string name="msg_uninstall_error">Nem sikerült elindítani az eltávolítást</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Mentés a LibreCX-be</string>
+    <string name="import_hint">%1$d elem egy másik alkalmazásból — nyiss meg egy mappát, és koppints a Mentés ide gombra</string>
+    <string name="action_save_here_count">Mentés ide (%1$d)</string>
+    <string name="action_choose_folder">Mappa kiválasztása</string>
+    <string name="msg_saving_to">Mentés ide: %1$s</string>
+    <string name="msg_saved_items_to">%1$d elem mentve ide: %2$s</string>
+    <string name="msg_nothing_to_save">Nincs mit menteni</string>
+    <string name="msg_blocked_uri">Biztonsági okokból ez a fájl nem nyitható meg</string>
+    <string name="shared_text_name">Megosztott szöveg</string>
+    <string name="msg_saf_write_error">Nem lehet írni ebbe a mappába</string>
+    <string name="picker_title_single">Válassz egy fájlt</string>
+    <string name="picker_title_multiple">Válassz egy vagy több fájlt</string>
+    <string name="picker_requested_by">Kérte: %1$s</string>
+    <string name="action_select_count">Kiválasztás (%1$d)</string>
+    <string name="msg_preparing_files">Fájlok előkészítése…</string>
+    <string name="msg_pick_error">Nem sikerült elküldeni a fájlt: %1$s</string>
+    <string name="msg_unsupported_file">A LibreCX nem tudja megnyitni ezt a fájltípust</string>
+    <string name="msg_saved_copy_downloads">Az eredeti csak olvasható, ezért egy másolat került a Letöltések mappába: %1$s</string>
+    <string name="action_add_to_home">Hozzáadás a kezdőképernyőhöz</string>
+    <string name="msg_shortcut_unsupported">Az indítód nem támogatja a parancsikonokat</string>
+    <string name="msg_folder_unavailable">Ez a mappa már nem érhető el</string>
 </resources>

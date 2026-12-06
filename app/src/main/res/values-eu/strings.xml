@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Ezin izan da aplikazioa ireki</string>
     <string name="msg_open_app_info_error">Ezin izan da aplikazioaren informazioa ireki</string>
     <string name="msg_uninstall_error">Ezin izan da desinstalazioa hasi</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Gorde LibreCX-en</string>
+    <string name="import_hint">Beste aplikazio bateko %1$d elementu — ireki karpeta bat eta sakatu Gorde hemen</string>
+    <string name="action_save_here_count">Gorde hemen (%1$d)</string>
+    <string name="action_choose_folder">Aukeratu karpeta</string>
+    <string name="msg_saving_to">%1$s karpetan gordetzen</string>
+    <string name="msg_saved_items_to">%1$d elementu gorde dira hemen: %2$s</string>
+    <string name="msg_nothing_to_save">Ez dago gordetzeko ezer</string>
+    <string name="msg_blocked_uri">Segurtasunagatik, fitxategi hau ezin da ireki</string>
+    <string name="shared_text_name">Partekatutako testua</string>
+    <string name="msg_saf_write_error">Ezin izan da karpeta honetan idatzi</string>
+    <string name="picker_title_single">Hautatu fitxategi bat</string>
+    <string name="picker_title_multiple">Hautatu fitxategi bat edo gehiago</string>
+    <string name="picker_requested_by">%1$s aplikaziorako</string>
+    <string name="action_select_count">Hautatu (%1$d)</string>
+    <string name="msg_preparing_files">Fitxategiak prestatzen…</string>
+    <string name="msg_pick_error">Ezin izan da fitxategia bidali: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX-k ezin du fitxategi mota hau ireki</string>
+    <string name="msg_saved_copy_downloads">Jatorrizkoa irakurtzeko soilik da; kopia bat gorde da Deskargak karpetan: %1$s</string>
+    <string name="action_add_to_home">Gehitu hasierako pantailan</string>
+    <string name="msg_shortcut_unsupported">Zure abiarazleak ez ditu lasterbideak onartzen</string>
+    <string name="msg_folder_unavailable">Karpeta hau ez dago erabilgarri</string>
 </resources>

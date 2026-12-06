@@ -536,4 +536,27 @@
     <string name="msg_open_app_error">Nu s-a putut deschide aplicația</string>
     <string name="msg_open_app_info_error">Nu s-au putut deschide informațiile aplicației</string>
     <string name="msg_uninstall_error">Nu s-a putut porni dezinstalarea</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Salvează în LibreCX</string>
+    <string name="import_hint">%1$d element(e) din altă aplicație — deschide un dosar și atinge Salvează aici</string>
+    <string name="action_save_here_count">Salvează aici (%1$d)</string>
+    <string name="action_choose_folder">Alege dosarul</string>
+    <string name="msg_saving_to">Se salvează în %1$s</string>
+    <string name="msg_saved_items_to">%1$d element(e) salvate în %2$s</string>
+    <string name="msg_nothing_to_save">Nimic de salvat</string>
+    <string name="msg_blocked_uri">Din motive de securitate, acest fișier nu poate fi deschis</string>
+    <string name="shared_text_name">Text partajat</string>
+    <string name="msg_saf_write_error">Nu se poate scrie în acest dosar</string>
+    <string name="picker_title_single">Selectează un fișier</string>
+    <string name="picker_title_multiple">Selectează unul sau mai multe fișiere</string>
+    <string name="picker_requested_by">Pentru %1$s</string>
+    <string name="action_select_count">Selectează (%1$d)</string>
+    <string name="msg_preparing_files">Se pregătesc fișierele…</string>
+    <string name="msg_pick_error">Fișierul nu a putut fi trimis: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX nu poate deschide acest tip de fișier</string>
+    <string name="msg_saved_copy_downloads">Originalul este doar în citire; o copie a fost salvată în Descărcări: %1$s</string>
+    <string name="action_add_to_home">Adaugă pe ecranul de pornire</string>
+    <string name="msg_shortcut_unsupported">Lansatorul tău nu acceptă comenzi rapide</string>
+    <string name="msg_folder_unavailable">Acest dosar nu mai este disponibil</string>
 </resources>

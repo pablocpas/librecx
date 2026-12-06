@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">アプリを開けませんでした</string>
     <string name="msg_open_app_info_error">アプリ情報を開けませんでした</string>
     <string name="msg_uninstall_error">アンインストールを開始できませんでした</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">LibreCX に保存</string>
+    <string name="import_hint">他のアプリからの %1$d 件 — フォルダを開いて「ここに保存」をタップ</string>
+    <string name="action_save_here_count">ここに保存 (%1$d)</string>
+    <string name="action_choose_folder">フォルダを選択</string>
+    <string name="msg_saving_to">%1$s に保存しています</string>
+    <string name="msg_saved_items_to">%1$d 件を %2$s に保存しました</string>
+    <string name="msg_nothing_to_save">保存するものがありません</string>
+    <string name="msg_blocked_uri">セキュリティ上の理由により、このファイルは開けません</string>
+    <string name="shared_text_name">共有テキスト</string>
+    <string name="msg_saf_write_error">このフォルダに書き込めませんでした</string>
+    <string name="picker_title_single">ファイルを選択</string>
+    <string name="picker_title_multiple">1 つ以上のファイルを選択</string>
+    <string name="picker_requested_by">%1$s 用</string>
+    <string name="action_select_count">選択 (%1$d)</string>
+    <string name="msg_preparing_files">ファイルを準備しています…</string>
+    <string name="msg_pick_error">ファイルを送信できませんでした: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX ではこの種類のファイルを開けません</string>
+    <string name="msg_saved_copy_downloads">元のファイルは読み取り専用のため、コピーをダウンロードに保存しました: %1$s</string>
+    <string name="action_add_to_home">ホーム画面に追加</string>
+    <string name="msg_shortcut_unsupported">お使いのランチャーはショートカットに対応していません</string>
+    <string name="msg_folder_unavailable">このフォルダは利用できなくなりました</string>
 </resources>

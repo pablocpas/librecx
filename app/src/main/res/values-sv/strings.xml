@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Kunde inte öppna appen</string>
     <string name="msg_open_app_info_error">Kunde inte öppna appinformation</string>
     <string name="msg_uninstall_error">Kunde inte starta avinstallation</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Spara i LibreCX</string>
+    <string name="import_hint">%1$d objekt från en annan app — öppna en mapp och tryck på Spara här</string>
+    <string name="action_save_here_count">Spara här (%1$d)</string>
+    <string name="action_choose_folder">Välj mapp</string>
+    <string name="msg_saving_to">Sparar i %1$s</string>
+    <string name="msg_saved_items_to">%1$d objekt sparade i %2$s</string>
+    <string name="msg_nothing_to_save">Inget att spara</string>
+    <string name="msg_blocked_uri">Filen kan inte öppnas av säkerhetsskäl</string>
+    <string name="shared_text_name">Delad text</string>
+    <string name="msg_saf_write_error">Det gick inte att skriva till den här mappen</string>
+    <string name="picker_title_single">Välj en fil</string>
+    <string name="picker_title_multiple">Välj en eller flera filer</string>
+    <string name="picker_requested_by">För %1$s</string>
+    <string name="action_select_count">Välj (%1$d)</string>
+    <string name="msg_preparing_files">Förbereder filer…</string>
+    <string name="msg_pick_error">Det gick inte att skicka filen: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX kan inte öppna den här filtypen</string>
+    <string name="msg_saved_copy_downloads">Originalet är skrivskyddat, så en kopia sparades i Nedladdningar: %1$s</string>
+    <string name="action_add_to_home">Lägg till på startskärmen</string>
+    <string name="msg_shortcut_unsupported">Din startapp stöder inte genvägar</string>
+    <string name="msg_folder_unavailable">Mappen är inte längre tillgänglig</string>
 </resources>

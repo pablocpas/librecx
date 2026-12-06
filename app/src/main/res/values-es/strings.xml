@@ -575,4 +575,27 @@
     <string name="msg_open_app_error">No se pudo abrir la aplicación</string>
     <string name="msg_open_app_info_error">No se pudo abrir la información de la app</string>
     <string name="msg_uninstall_error">No se pudo iniciar la desinstalación</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Guardar en LibreCX</string>
+    <string name="import_hint">%1$d elemento(s) de otra app — abre una carpeta y pulsa Guardar aquí</string>
+    <string name="action_save_here_count">Guardar aquí (%1$d)</string>
+    <string name="action_choose_folder">Elegir carpeta</string>
+    <string name="msg_saving_to">Guardando en %1$s</string>
+    <string name="msg_saved_items_to">%1$d elemento(s) guardados en %2$s</string>
+    <string name="msg_nothing_to_save">No hay nada que guardar</string>
+    <string name="msg_blocked_uri">Por seguridad, este archivo no se puede abrir</string>
+    <string name="shared_text_name">Texto compartido</string>
+    <string name="msg_saf_write_error">No se pudo escribir en esta carpeta</string>
+    <string name="picker_title_single">Selecciona un archivo</string>
+    <string name="picker_title_multiple">Selecciona uno o varios archivos</string>
+    <string name="picker_requested_by">Para %1$s</string>
+    <string name="action_select_count">Seleccionar (%1$d)</string>
+    <string name="msg_preparing_files">Preparando archivos…</string>
+    <string name="msg_pick_error">No se pudo enviar el archivo: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX no puede abrir este tipo de archivo</string>
+    <string name="msg_saved_copy_downloads">El original es de solo lectura; se guardó una copia en Descargas: %1$s</string>
+    <string name="action_add_to_home">Añadir a la pantalla de inicio</string>
+    <string name="msg_shortcut_unsupported">Tu launcher no admite accesos directos</string>
+    <string name="msg_folder_unavailable">Esta carpeta ya no está disponible</string>
 </resources>

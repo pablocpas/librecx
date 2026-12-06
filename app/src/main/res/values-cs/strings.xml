@@ -537,4 +537,27 @@
     <string name="msg_open_app_error">Nepodařilo se otevřít aplikaci</string>
     <string name="msg_open_app_info_error">Nepodařilo se otevřít informace o aplikaci</string>
     <string name="msg_uninstall_error">Nepodařilo se spustit odinstalaci</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Uložit do LibreCX</string>
+    <string name="import_hint">Položky z jiné aplikace: %1$d — otevřete složku a klepněte na Uložit sem</string>
+    <string name="action_save_here_count">Uložit sem (%1$d)</string>
+    <string name="action_choose_folder">Vybrat složku</string>
+    <string name="msg_saving_to">Ukládání do %1$s</string>
+    <string name="msg_saved_items_to">Uloženo do %2$s: %1$d</string>
+    <string name="msg_nothing_to_save">Není co uložit</string>
+    <string name="msg_blocked_uri">Tento soubor nelze z bezpečnostních důvodů otevřít</string>
+    <string name="shared_text_name">Sdílený text</string>
+    <string name="msg_saf_write_error">Do této složky nelze zapisovat</string>
+    <string name="picker_title_single">Vyberte soubor</string>
+    <string name="picker_title_multiple">Vyberte jeden nebo více souborů</string>
+    <string name="picker_requested_by">Pro %1$s</string>
+    <string name="action_select_count">Vybrat (%1$d)</string>
+    <string name="msg_preparing_files">Příprava souborů…</string>
+    <string name="msg_pick_error">Soubor nelze odeslat: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX tento typ souboru neumí otevřít</string>
+    <string name="msg_saved_copy_downloads">Originál je jen pro čtení, kopie byla uložena do Stažených: %1$s</string>
+    <string name="action_add_to_home">Přidat na plochu</string>
+    <string name="msg_shortcut_unsupported">Váš spouštěč nepodporuje zkratky</string>
+    <string name="msg_folder_unavailable">Tato složka již není dostupná</string>
 </resources>

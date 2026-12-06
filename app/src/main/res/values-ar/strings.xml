@@ -539,4 +539,27 @@
     <string name="msg_open_app_error">تعذّر فتح التطبيق</string>
     <string name="msg_open_app_info_error">تعذّر فتح معلومات التطبيق</string>
     <string name="msg_uninstall_error">تعذّر بدء إلغاء التثبيت</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">الحفظ في LibreCX</string>
+    <string name="import_hint">%1$d عنصر من تطبيق آخر — افتح مجلدًا واضغط الحفظ هنا</string>
+    <string name="action_save_here_count">الحفظ هنا (%1$d)</string>
+    <string name="action_choose_folder">اختيار مجلد</string>
+    <string name="msg_saving_to">جارٍ الحفظ في %1$s</string>
+    <string name="msg_saved_items_to">تم حفظ %1$d عنصر في %2$s</string>
+    <string name="msg_nothing_to_save">لا يوجد ما يُحفظ</string>
+    <string name="msg_blocked_uri">لا يمكن فتح هذا الملف لأسباب أمنية</string>
+    <string name="shared_text_name">نص مُشارَك</string>
+    <string name="msg_saf_write_error">تعذّرت الكتابة في هذا المجلد</string>
+    <string name="picker_title_single">اختر ملفًا</string>
+    <string name="picker_title_multiple">اختر ملفًا واحدًا أو أكثر</string>
+    <string name="picker_requested_by">لصالح %1$s</string>
+    <string name="action_select_count">تحديد (%1$d)</string>
+    <string name="msg_preparing_files">جارٍ تجهيز الملفات…</string>
+    <string name="msg_pick_error">تعذّر إرسال الملف: %1$s</string>
+    <string name="msg_unsupported_file">لا يستطيع LibreCX فتح هذا النوع من الملفات</string>
+    <string name="msg_saved_copy_downloads">الأصل للقراءة فقط، لذا حُفظت نسخة في التنزيلات: %1$s</string>
+    <string name="action_add_to_home">إضافة إلى الشاشة الرئيسية</string>
+    <string name="msg_shortcut_unsupported">المشغّل لديك لا يدعم الاختصارات</string>
+    <string name="msg_folder_unavailable">هذا المجلد لم يعد متاحًا</string>
 </resources>

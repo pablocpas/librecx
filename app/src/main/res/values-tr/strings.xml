@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Uygulama açılamadı</string>
     <string name="msg_open_app_info_error">Uygulama bilgisi açılamadı</string>
     <string name="msg_uninstall_error">Kaldırma başlatılamadı</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">LibreCX\'e kaydet</string>
+    <string name="import_hint">Başka bir uygulamadan %1$d öğe — bir klasör açın ve Buraya kaydet\'e dokunun</string>
+    <string name="action_save_here_count">Buraya kaydet (%1$d)</string>
+    <string name="action_choose_folder">Klasör seç</string>
+    <string name="msg_saving_to">%1$s konumuna kaydediliyor</string>
+    <string name="msg_saved_items_to">%1$d öğe %2$s konumuna kaydedildi</string>
+    <string name="msg_nothing_to_save">Kaydedilecek bir şey yok</string>
+    <string name="msg_blocked_uri">Bu dosya güvenlik nedeniyle açılamıyor</string>
+    <string name="shared_text_name">Paylaşılan metin</string>
+    <string name="msg_saf_write_error">Bu klasöre yazılamadı</string>
+    <string name="picker_title_single">Bir dosya seçin</string>
+    <string name="picker_title_multiple">Bir veya daha fazla dosya seçin</string>
+    <string name="picker_requested_by">%1$s için</string>
+    <string name="action_select_count">Seç (%1$d)</string>
+    <string name="msg_preparing_files">Dosyalar hazırlanıyor…</string>
+    <string name="msg_pick_error">Dosya gönderilemedi: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX bu dosya türünü açamıyor</string>
+    <string name="msg_saved_copy_downloads">Orijinal salt okunur olduğundan bir kopya İndirilenler\'e kaydedildi: %1$s</string>
+    <string name="action_add_to_home">Ana ekrana ekle</string>
+    <string name="msg_shortcut_unsupported">Başlatıcınız kısayolları desteklemiyor</string>
+    <string name="msg_folder_unavailable">Bu klasör artık kullanılamıyor</string>
 </resources>

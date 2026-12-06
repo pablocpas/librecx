@@ -537,4 +537,27 @@
     <string name="msg_open_app_error">Nie można otworzyć aplikacji</string>
     <string name="msg_open_app_info_error">Nie można otworzyć informacji o aplikacji</string>
     <string name="msg_uninstall_error">Nie można rozpocząć odinstalowywania</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Zapisz w LibreCX</string>
+    <string name="import_hint">Elementy z innej aplikacji: %1$d — otwórz folder i dotknij Zapisz tutaj</string>
+    <string name="action_save_here_count">Zapisz tutaj (%1$d)</string>
+    <string name="action_choose_folder">Wybierz folder</string>
+    <string name="msg_saving_to">Zapisywanie w %1$s</string>
+    <string name="msg_saved_items_to">Zapisano w %2$s: %1$d elem.</string>
+    <string name="msg_nothing_to_save">Nie ma nic do zapisania</string>
+    <string name="msg_blocked_uri">Ze względów bezpieczeństwa nie można otworzyć tego pliku</string>
+    <string name="shared_text_name">Udostępniony tekst</string>
+    <string name="msg_saf_write_error">Nie można zapisać w tym folderze</string>
+    <string name="picker_title_single">Wybierz plik</string>
+    <string name="picker_title_multiple">Wybierz jeden lub więcej plików</string>
+    <string name="picker_requested_by">Dla %1$s</string>
+    <string name="action_select_count">Wybierz (%1$d)</string>
+    <string name="msg_preparing_files">Przygotowywanie plików…</string>
+    <string name="msg_pick_error">Nie udało się wysłać pliku: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX nie może otworzyć tego typu pliku</string>
+    <string name="msg_saved_copy_downloads">Oryginał jest tylko do odczytu, więc kopię zapisano w Pobranych: %1$s</string>
+    <string name="action_add_to_home">Dodaj do ekranu głównego</string>
+    <string name="msg_shortcut_unsupported">Twój launcher nie obsługuje skrótów</string>
+    <string name="msg_folder_unavailable">Ten folder nie jest już dostępny</string>
 </resources>

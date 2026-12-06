@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Αδυναμία ανοίγματος εφαρμογής</string>
     <string name="msg_open_app_info_error">Αδυναμία ανοίγματος πληροφοριών εφαρμογής</string>
     <string name="msg_uninstall_error">Αδυναμία έναρξης απεγκατάστασης</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Αποθήκευση στο LibreCX</string>
+    <string name="import_hint">%1$d στοιχείο(α) από άλλη εφαρμογή — ανοίξτε φάκελο και πατήστε Αποθήκευση εδώ</string>
+    <string name="action_save_here_count">Αποθήκευση εδώ (%1$d)</string>
+    <string name="action_choose_folder">Επιλογή φακέλου</string>
+    <string name="msg_saving_to">Αποθήκευση σε %1$s</string>
+    <string name="msg_saved_items_to">%1$d στοιχείο(α) αποθηκεύτηκαν σε %2$s</string>
+    <string name="msg_nothing_to_save">Τίποτα για αποθήκευση</string>
+    <string name="msg_blocked_uri">Για λόγους ασφαλείας αυτό το αρχείο δεν μπορεί να ανοίξει</string>
+    <string name="shared_text_name">Κοινόχρηστο κείμενο</string>
+    <string name="msg_saf_write_error">Δεν είναι δυνατή η εγγραφή σε αυτόν τον φάκελο</string>
+    <string name="picker_title_single">Επιλέξτε ένα αρχείο</string>
+    <string name="picker_title_multiple">Επιλέξτε ένα ή περισσότερα αρχεία</string>
+    <string name="picker_requested_by">Για %1$s</string>
+    <string name="action_select_count">Επιλογή (%1$d)</string>
+    <string name="msg_preparing_files">Προετοιμασία αρχείων…</string>
+    <string name="msg_pick_error">Δεν ήταν δυνατή η αποστολή του αρχείου: %1$s</string>
+    <string name="msg_unsupported_file">Το LibreCX δεν μπορεί να ανοίξει αυτόν τον τύπο αρχείου</string>
+    <string name="msg_saved_copy_downloads">Το πρωτότυπο είναι μόνο για ανάγνωση· αποθηκεύτηκε αντίγραφο στις Λήψεις: %1$s</string>
+    <string name="action_add_to_home">Προσθήκη στην αρχική οθόνη</string>
+    <string name="msg_shortcut_unsupported">Η εφαρμογή εκκίνησης δεν υποστηρίζει συντομεύσεις</string>
+    <string name="msg_folder_unavailable">Αυτός ο φάκελος δεν είναι πλέον διαθέσιμος</string>
 </resources>

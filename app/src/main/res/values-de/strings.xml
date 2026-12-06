@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">App konnte nicht geöffnet werden</string>
     <string name="msg_open_app_info_error">App-Info konnte nicht geöffnet werden</string>
     <string name="msg_uninstall_error">Deinstallation konnte nicht gestartet werden</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">In LibreCX speichern</string>
+    <string name="import_hint">%1$d Element(e) aus einer anderen App – Ordner öffnen und auf „Hier speichern“ tippen</string>
+    <string name="action_save_here_count">Hier speichern (%1$d)</string>
+    <string name="action_choose_folder">Ordner wählen</string>
+    <string name="msg_saving_to">Speichern in %1$s</string>
+    <string name="msg_saved_items_to">%1$d Element(e) in %2$s gespeichert</string>
+    <string name="msg_nothing_to_save">Nichts zu speichern</string>
+    <string name="msg_blocked_uri">Diese Datei kann aus Sicherheitsgründen nicht geöffnet werden</string>
+    <string name="shared_text_name">Geteilter Text</string>
+    <string name="msg_saf_write_error">In diesen Ordner kann nicht geschrieben werden</string>
+    <string name="picker_title_single">Datei auswählen</string>
+    <string name="picker_title_multiple">Eine oder mehrere Dateien auswählen</string>
+    <string name="picker_requested_by">Für %1$s</string>
+    <string name="action_select_count">Auswählen (%1$d)</string>
+    <string name="msg_preparing_files">Dateien werden vorbereitet…</string>
+    <string name="msg_pick_error">Datei konnte nicht gesendet werden: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX kann diesen Dateityp nicht öffnen</string>
+    <string name="msg_saved_copy_downloads">Das Original ist schreibgeschützt; eine Kopie wurde in Downloads gespeichert: %1$s</string>
+    <string name="action_add_to_home">Zum Startbildschirm hinzufügen</string>
+    <string name="msg_shortcut_unsupported">Dein Launcher unterstützt keine Verknüpfungen</string>
+    <string name="msg_folder_unavailable">Dieser Ordner ist nicht mehr verfügbar</string>
 </resources>

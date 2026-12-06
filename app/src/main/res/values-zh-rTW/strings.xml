@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">無法開啟應用程式</string>
     <string name="msg_open_app_info_error">無法開啟應用程式資訊</string>
     <string name="msg_uninstall_error">無法開始解除安裝</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">儲存到 LibreCX</string>
+    <string name="import_hint">來自其他應用程式的 %1$d 個項目 — 開啟資料夾並輕觸「儲存到這裡」</string>
+    <string name="action_save_here_count">儲存到這裡 (%1$d)</string>
+    <string name="action_choose_folder">選擇資料夾</string>
+    <string name="msg_saving_to">正在儲存到 %1$s</string>
+    <string name="msg_saved_items_to">已將 %1$d 個項目儲存到 %2$s</string>
+    <string name="msg_nothing_to_save">沒有可儲存的內容</string>
+    <string name="msg_blocked_uri">基於安全考量，無法開啟這個檔案</string>
+    <string name="shared_text_name">分享的文字</string>
+    <string name="msg_saf_write_error">無法寫入這個資料夾</string>
+    <string name="picker_title_single">選取檔案</string>
+    <string name="picker_title_multiple">選取一或多個檔案</string>
+    <string name="picker_requested_by">供 %1$s 使用</string>
+    <string name="action_select_count">選取 (%1$d)</string>
+    <string name="msg_preparing_files">正在準備檔案…</string>
+    <string name="msg_pick_error">無法傳送檔案：%1$s</string>
+    <string name="msg_unsupported_file">LibreCX 無法開啟這種類型的檔案</string>
+    <string name="msg_saved_copy_downloads">原始檔案為唯讀，已在「下載」中儲存副本：%1$s</string>
+    <string name="action_add_to_home">新增至主畫面</string>
+    <string name="msg_shortcut_unsupported">你的啟動器不支援捷徑</string>
+    <string name="msg_folder_unavailable">這個資料夾已無法使用</string>
 </resources>

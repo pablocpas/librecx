@@ -537,4 +537,27 @@
     <string name="msg_open_app_error">Не удалось открыть приложение</string>
     <string name="msg_open_app_info_error">Не удалось открыть сведения о приложении</string>
     <string name="msg_uninstall_error">Не удалось начать удаление</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Сохранить в LibreCX</string>
+    <string name="import_hint">Элементы из другого приложения: %1$d — откройте папку и нажмите «Сохранить сюда»</string>
+    <string name="action_save_here_count">Сохранить сюда (%1$d)</string>
+    <string name="action_choose_folder">Выбрать папку</string>
+    <string name="msg_saving_to">Сохранение в %1$s</string>
+    <string name="msg_saved_items_to">Сохранено в %2$s: %1$d</string>
+    <string name="msg_nothing_to_save">Нечего сохранять</string>
+    <string name="msg_blocked_uri">Этот файл нельзя открыть по соображениям безопасности</string>
+    <string name="shared_text_name">Общий текст</string>
+    <string name="msg_saf_write_error">Не удалось записать в эту папку</string>
+    <string name="picker_title_single">Выберите файл</string>
+    <string name="picker_title_multiple">Выберите один или несколько файлов</string>
+    <string name="picker_requested_by">Для %1$s</string>
+    <string name="action_select_count">Выбрать (%1$d)</string>
+    <string name="msg_preparing_files">Подготовка файлов…</string>
+    <string name="msg_pick_error">Не удалось отправить файл: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX не может открыть файлы этого типа</string>
+    <string name="msg_saved_copy_downloads">Оригинал доступен только для чтения, поэтому копия сохранена в «Загрузки»: %1$s</string>
+    <string name="action_add_to_home">Добавить на главный экран</string>
+    <string name="msg_shortcut_unsupported">Ваш лаунчер не поддерживает ярлыки</string>
+    <string name="msg_folder_unavailable">Эта папка больше недоступна</string>
 </resources>

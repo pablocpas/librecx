@@ -32,6 +32,19 @@ or its developers; all code and artwork are original.
   - conflict resolution when pasting (*Overwrite*, *Overwrite if newer*,
     *Auto-rename*, *Skip*, and *Apply to all*) with live progress;
   - search across subfolders with filters by file type, date, and size.
+- **Works with every other app**:
+  - **Save to LibreCX** from any app's *Share* menu: files, photos, or plain
+    text land in the paste bar, so you can save them to any local folder,
+    network share (SMB, SFTP, FTP, WebDAV) or cloud folder; bookmarked folders
+    also appear as one-tap *Direct Share* targets;
+  - **file picker** for other apps (*attach a file*, *choose image*…) that can
+    pick from local storage, the media library, network shares, and cloud
+    folders, with single or multiple selection and MIME filtering;
+  - **Open with LibreCX** for images, videos, music, text, archives, and APKs
+    from other apps, using the built-in viewers, editor (writes changes back
+    when allowed), archive viewer, and installer;
+  - home screen shortcuts to any folder, *View downloads* handling, and app
+    settings from the system *App info* screen.
 - **Network & cloud storage**: browse and transfer files over **SMB** (Windows
   and NAS shares with automatic share discovery), **SFTP** (password or private
   key with passphrase), **FTP / FTPS**, **WebDAV** (HTTP and HTTPS), and cloud

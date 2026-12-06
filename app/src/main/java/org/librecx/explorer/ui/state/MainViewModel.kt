@@ -1,16 +1,30 @@
 package org.librecx.explorer.ui.state
 
+import android.app.Activity
 import android.app.Application
+import android.app.DownloadManager
+import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.IntentCompat
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -27,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.librecx.explorer.LibreCxApp
+import org.librecx.explorer.MainActivity
 import org.librecx.explorer.R
 import org.librecx.explorer.data.model.AppSettings
 import org.librecx.explorer.data.model.ArchiveEntryInfo
@@ -63,6 +78,7 @@ import org.librecx.explorer.data.model.ThemeMode
 import org.librecx.explorer.data.model.TrashEntry
 import org.librecx.explorer.data.model.ViewMode
 import org.librecx.explorer.data.repository.FileUtils
+import org.librecx.explorer.data.repository.IncomingContent
 import org.librecx.explorer.data.repository.MediaScannerHelper
 import org.librecx.explorer.data.repository.RemoteFileRepository
 import org.librecx.explorer.data.repository.SplitApkInstaller
@@ -97,7 +113,10 @@ data class TextEditorState(
     val remoteTarget: Pair<NetworkLocation, String>? = null,
     val totalFileBytes: Long = file.length(),
     val isTruncated: Boolean = false,
-    val isReadOnlyLargeFile: Boolean = false
+    val isReadOnlyLargeFile: Boolean = false,
+    /** URI of the document another app asked us to open; edits are written back there when allowed. */
+    val externalTarget: String? = null,
+    val externalTargetWritable: Boolean = false
 )
 
 data class ImageViewerState(
@@ -173,7 +192,10 @@ data class MainUiState(
     val imageViewer: ImageViewerState? = null,
     val mediaPlayer: MediaPlayerState? = null,
     val archivePreview: ArchivePreviewState? = null,
-    val properties: PropertiesState? = null
+    val properties: PropertiesState? = null,
+    val sessionMode: ExternalSessionMode = ExternalSessionMode.NORMAL,
+    val pickRequest: PickRequest? = null,
+    val isPreparingExternal: Boolean = false
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -208,6 +230,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+
+    // Buffered so a result produced while the activity is stopped (e.g. a slow download) is never lost.
+    private val _externalEvents = Channel<ExternalEvent>(Channel.BUFFERED)
+    val externalEvents: Flow<ExternalEvent> = _externalEvents.receiveAsFlow()
+    private var sessionStarted = false
+    private var launchIntentHandled = false
 
     private data class CachedDir(
         val items: List<FileItem>,
@@ -903,7 +931,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectAll() {
-        _uiState.update { state -> state.copy(selectedPaths = state.browserItems.map { it.path }.toSet()) }
+        _uiState.update { state ->
+            state.copy(selectedPaths = state.browserItems.filter { isSelectableForPick(state, it) }.map { it.path }.toSet())
+        }
+    }
+
+    /** In picker mode only files the calling app accepts can be selected. */
+    private fun isSelectableForPick(state: MainUiState, item: FileItem): Boolean {
+        val pick = state.pickRequest ?: return true
+        return !item.isDirectory && pick.accepts(item)
+    }
+
+    fun onFileLongClick(item: FileItem) {
+        val pick = _uiState.value.pickRequest
+        when {
+            pick == null -> toggleSelection(item.path)
+            item.isDirectory -> Unit
+            !pick.allowMultiple -> deliverPickedItems(listOf(item))
+            else -> toggleSelection(item.path)
+        }
     }
 
     /** Exact CX Explorer `menu_select_range`: selects everything between first and last selected item! */
@@ -917,7 +963,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val start = indices.first()
             val end = indices.last()
-            val ranged = list.subList(start, end + 1).map { it.path }.toSet()
+            val ranged = list.subList(start, end + 1).filter { isSelectableForPick(state, it) }.map { it.path }.toSet()
             state.copy(selectedPaths = state.selectedPaths + ranged)
         }
     }
@@ -954,8 +1000,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ---- File Open / Built-in Apps ----
 
     fun onFileClick(item: FileItem) {
+        val pick = _uiState.value.pickRequest
         if (_uiState.value.selectedPaths.isNotEmpty()) {
-            toggleSelection(item.path)
+            if (pick == null || !item.isDirectory) toggleSelection(item.path)
+            return
+        }
+        if (pick != null && !item.isDirectory) {
+            deliverPickedItems(listOf(item))
             return
         }
         val dest = _uiState.value.destination
@@ -1034,7 +1085,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?.takeIf { it.id == locationId }
     }
 
-    fun handleIncomingIntent(intent: Intent?) {
+    // ---- External sessions: Share → Save to, file picker, Open with, shortcuts ----
+
+    private val sessionMode: ExternalSessionMode get() = _uiState.value.sessionMode
+
+    /** Called by the hosting activity before its launch intent is handled; survives configuration changes. */
+    fun startSession(mode: ExternalSessionMode) {
+        if (sessionStarted) return
+        sessionStarted = true
+        _uiState.update { it.copy(sessionMode = mode) }
+        if (mode != ExternalSessionMode.NORMAL) {
+            viewModelScope.launch(Dispatchers.IO) { IncomingContent.cleanupStaleSessions(app) }
+        }
+        when (mode) {
+            ExternalSessionMode.NORMAL -> publishFolderShareTargets()
+            ExternalSessionMode.VIEWER -> watchViewerSession()
+            else -> Unit
+        }
+    }
+
+    /** Handles the intent that created the activity exactly once (not again after rotation). */
+    fun handleLaunchIntent(intent: Intent?, callerLabel: String? = null) {
+        if (launchIntentHandled) return
+        launchIntentHandled = true
+        handleIncomingIntent(intent, callerLabel)
+    }
+
+    fun cancelExternalSession() = finishExternal()
+
+    private fun finishExternal(
+        resultCode: Int = Activity.RESULT_CANCELED,
+        data: Intent? = null,
+        message: String? = null
+    ) {
+        _externalEvents.trySend(ExternalEvent.Finish(resultCode, data, message))
+    }
+
+    fun handleIncomingIntent(intent: Intent?, callerLabel: String? = null) {
         if (intent == null) return
         when (intent.action) {
             ACTION_OPEN_SECTION -> {
@@ -1044,18 +1131,513 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "analyzer" -> openAnalyzer()
                 }
             }
-            Intent.ACTION_VIEW -> {
-                val data = intent.data ?: return
-                if (data.scheme == "file") {
-                    val path = data.path ?: return
-                    val f = File(path)
-                    when {
-                        f.isDirectory -> openLocalDirectory(path)
-                        FileUtils.isArchiveFile(f.name) -> openArchivePreview(f)
-                        FileUtils.isEditableTextFile(f.name) -> openTextEditor(f)
+            ACTION_OPEN_FOLDER -> {
+                val dir = intent.getStringExtra(EXTRA_PATH)?.let(::File) ?: return
+                if (isBrowsableExternalFolder(dir)) {
+                    openLocalDirectory(dir.absolutePath)
+                } else {
+                    emitMessage(app.getString(R.string.msg_folder_unavailable))
+                }
+            }
+            DownloadManager.ACTION_VIEW_DOWNLOADS -> openDownloads()
+            Intent.ACTION_APPLICATION_PREFERENCES -> openSettings()
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> handleShareIntent(intent)
+            Intent.ACTION_GET_CONTENT, Intent.ACTION_OPEN_DOCUMENT, Intent.ACTION_PICK -> handlePickIntent(intent, callerLabel)
+            Intent.ACTION_VIEW -> handleViewIntent(intent)
+        }
+    }
+
+    private fun isBrowsableExternalFolder(dir: File): Boolean =
+        dir.isDirectory && IncomingContent.isUnderExternalStorage(dir) && !IncomingContent.isAppPrivateFile(app, dir)
+
+    // -- Share → "Save to LibreCX" (CX Explorer SaveToActivity) --
+
+    private fun handleShareIntent(intent: Intent) {
+        val streams = buildList {
+            if (intent.action == Intent.ACTION_SEND) {
+                IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(::add)
+            } else {
+                IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)?.let(::addAll)
+            }
+            if (isEmpty()) {
+                intent.clipData?.let { clip ->
+                    for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let(::add)
+                }
+            }
+        }.distinct()
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+        // Direct Share: the user tapped one of their bookmarked folders right in the share sheet.
+        val directShareFolder = intent.getStringExtra(ShortcutManagerCompat.EXTRA_SHORTCUT_ID)
+            ?.takeIf { it.startsWith(SHARE_FOLDER_SHORTCUT_PREFIX) }
+            ?.removePrefix(SHARE_FOLDER_SHORTCUT_PREFIX)
+            ?.let(::File)
+
+        _uiState.update { it.copy(isPreparingExternal = true) }
+        viewModelScope.launch {
+            val safe = streams.filter { IncomingContent.isSafeIncomingUri(app, it) }
+            val items = withContext(Dispatchers.IO) {
+                val described = safe.mapNotNull { uri ->
+                    runCatching { IncomingContent.describeUri(app, uri, intent.type) }.getOrNull()
+                }
+                if (described.isEmpty() && streams.isEmpty() && !text.isNullOrBlank()) {
+                    listOfNotNull(
+                        runCatching {
+                            IncomingContent.stageSharedText(app, text, subject, app.getString(R.string.shared_text_name))
+                        }.getOrNull()
+                    )
+                } else {
+                    described
+                }
+            }
+            _uiState.update { it.copy(isPreparingExternal = false) }
+            if (items.isEmpty()) {
+                val msg = app.getString(
+                    if (safe.size < streams.size) R.string.msg_blocked_uri else R.string.msg_nothing_to_save
+                )
+                if (sessionMode == ExternalSessionMode.SAVE_TO) finishExternal(message = msg) else emitMessage(msg)
+                return@launch
+            }
+            _uiState.update {
+                it.copy(clipboard = ClipboardState(items = items, operation = ClipboardOperation.IMPORT))
+            }
+            val target = directShareFolder?.takeIf { withContext(Dispatchers.IO) { isBrowsableExternalFolder(it) } }
+            if (target != null) openLocalDirectory(target.absolutePath)
+        }
+    }
+
+    private fun importClipboardHere(clip: ClipboardState) {
+        val dest = _uiState.value.destination
+        val destLabel = when (dest) {
+            is ScreenDestination.LocalBrowser -> File(dest.path).name.ifBlank { app.getString(R.string.label_storage) }
+            is ScreenDestination.RemoteBrowser -> dest.location.name
+            is ScreenDestination.SafBrowser -> dest.title
+            else -> {
+                emitMessage(app.getString(R.string.msg_open_folder_to_paste))
+                return
+            }
+        }
+        activeTransferJob = viewModelScope.launch {
+            val items = clip.items
+            val title = app.getString(R.string.msg_saving_to, destLabel)
+            val totalBytes = items.sumOf { it.size.coerceAtLeast(0L) }
+            var bytesDone = 0L
+            var saved = 0
+            var rememberedAction: ConflictAction? = null
+            fun progress(index: Int, name: String) = _uiState.update {
+                it.copy(operationProgress = FileOperationProgress(title, name, index, items.size, bytesDone, totalBytes))
+            }
+            val askConflict: suspend (ConflictPrompt) -> Pair<ConflictAction, Boolean> = { prompt ->
+                val deferred = CompletableDeferred<Pair<ConflictAction, Boolean>>()
+                pendingConflictDeferred = deferred
+                _uiState.update { it.copy(conflictPrompt = prompt) }
+                deferred.await()
+            }
+            try {
+                for ((index, item) in items.withIndex()) {
+                    ensureActive()
+                    progress(index, item.name)
+                    val onBytes: (Long) -> Unit = { delta ->
+                        bytesDone += delta
+                        progress(index, item.name)
+                    }
+                    try {
+                        when (dest) {
+                            is ScreenDestination.LocalBrowser -> {
+                                val dir = File(dest.path)
+                                check(!IncomingContent.isAppPrivateFile(app, dir)) { dir.path }
+                                var target = File(dir, item.name)
+                                if (withContext(Dispatchers.IO) { target.exists() }) {
+                                    val action = rememberedAction ?: run {
+                                        val (chosen, applyAll) = askConflict(
+                                            ConflictPrompt(
+                                                sourceFile = item.name,
+                                                destinationFile = target.absolutePath,
+                                                sourceSize = item.size,
+                                                sourceModified = item.lastModified,
+                                                destSize = target.length(),
+                                                destModified = target.lastModified()
+                                            )
+                                        )
+                                        if (applyAll && chosen != ConflictAction.CANCEL) rememberedAction = chosen
+                                        chosen
+                                    }
+                                    when (action) {
+                                        ConflictAction.CANCEL -> break
+                                        ConflictAction.SKIP -> continue
+                                        ConflictAction.OVERWRITE_IF_NEWER ->
+                                            if (item.lastModified <= target.lastModified()) continue
+                                        ConflictAction.OVERWRITE -> Unit
+                                        ConflictAction.RENAME -> target = FileUtils.uniqueTargetFile(dir, item.name)
+                                    }
+                                    // Never replace a folder with a file.
+                                    if (target.isDirectory) target = FileUtils.uniqueTargetFile(dir, item.name)
+                                }
+                                withContext(Dispatchers.IO) { IncomingContent.copyToFile(app, item, target, onBytes) }
+                                MediaScannerHelper.scanFile(app, target)
+                            }
+                            is ScreenDestination.RemoteBrowser -> withContext(Dispatchers.IO) {
+                                // Remote protocols upload from a file, so stage the stream in cache first.
+                                val stagingDir = IncomingContent.sessionDir(app, "upload")
+                                try {
+                                    val staged = IncomingContent.copyToFile(app, item, File(stagingDir, item.name), onBytes)
+                                    remoteRepo.uploadRemoteFile(dest.location, dest.currentPath, staged).getOrThrow()
+                                } finally {
+                                    stagingDir.deleteRecursively()
+                                }
+                            }
+                            is ScreenDestination.SafBrowser -> withContext(Dispatchers.IO) {
+                                importIntoDocumentTree(item, dest.treeUri, onBytes)
+                            }
+                            else -> Unit
+                        }
+                        saved++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Throwable) {
+                        emitMessage(app.getString(R.string.msg_item_error, item.name, e.message.orEmpty()))
+                    }
+                }
+                _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+                if (saved > 0) {
+                    val msg = app.getString(R.string.msg_saved_items_to, saved, destLabel)
+                    _uiState.update { it.copy(clipboard = null) }
+                    if (sessionMode == ExternalSessionMode.SAVE_TO) {
+                        finishExternal(Activity.RESULT_OK, message = msg)
+                        return@launch
+                    }
+                    emitMessage(msg)
+                }
+                invalidateDirCache()
+                reloadDestination(dest)
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
+                invalidateDirCache()
+                reloadDestination(dest)
+                throw e
+            }
+        }
+    }
+
+    /** Writes an incoming item into a Storage Access Framework folder (Drive, Nextcloud, SD card…). */
+    private suspend fun importIntoDocumentTree(item: FileItem, treeUri: String, onBytes: (Long) -> Unit) {
+        val parent = DocumentFile.fromTreeUri(app, Uri.parse(treeUri))
+            ?: error(app.getString(R.string.msg_saf_write_error))
+        val mime = item.mimeType.takeIf { it.isNotBlank() && !it.contains('*') } ?: "application/octet-stream"
+        val doc = parent.createFile(mime, item.name) ?: error(app.getString(R.string.msg_saf_write_error))
+        try {
+            IncomingContent.openInput(app, item).use { input ->
+                val output = app.contentResolver.openOutputStream(doc.uri, "w")
+                    ?: error(app.getString(R.string.msg_saf_write_error))
+                output.use { IncomingContent.copyStream(input, it, onBytes) }
+            }
+        } catch (t: Throwable) {
+            runCatching { doc.delete() }
+            throw t
+        }
+    }
+
+    // -- File picker for other apps (CX Explorer PickerActivity) --
+
+    private fun handlePickIntent(intent: Intent, callerLabel: String?) {
+        val extraMimes = intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
+            ?.mapNotNull { PickRequest.normalizeMime(it) }
+            .orEmpty()
+        val baseType = PickRequest.normalizeMime(
+            intent.type ?: intent.data?.let { runCatching { app.contentResolver.getType(it) }.getOrNull() }
+        )
+        val request = PickRequest(
+            mimeTypes = extraMimes.ifEmpty { listOfNotNull(baseType) },
+            allowMultiple = intent.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false),
+            callerLabel = callerLabel
+        )
+        _uiState.update { it.copy(pickRequest = request) }
+    }
+
+    fun confirmPickSelection() = deliverPickedItems(selectedFileItems())
+
+    private fun deliverPickedItems(items: List<FileItem>) {
+        val request = _uiState.value.pickRequest ?: return
+        val files = items.filter { !it.isDirectory && request.accepts(it) }
+            .let { if (request.allowMultiple) it else it.take(1) }
+        if (files.isEmpty()) return
+        val remote = (_uiState.value.destination as? ScreenDestination.RemoteBrowser)?.location
+        activeTransferJob = viewModelScope.launch {
+            val title = app.getString(R.string.msg_preparing_files)
+            try {
+                val uris = ArrayList<Uri>(files.size)
+                files.forEachIndexed { index, item ->
+                    ensureActive()
+                    _uiState.update {
+                        it.copy(operationProgress = FileOperationProgress(title, item.name, index, files.size))
+                    }
+                    uris += resolvePickedUri(item, remote)
+                }
+                _uiState.update { it.copy(operationProgress = null) }
+                val result = Intent().apply {
+                    data = uris.first()
+                    clipData = ClipData.newRawUri(files.first().name, uris.first()).also { clip ->
+                        uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    }
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                finishExternal(Activity.RESULT_OK, result)
+            } catch (e: CancellationException) {
+                _uiState.update { it.copy(operationProgress = null) }
+                throw e
+            } catch (e: Throwable) {
+                _uiState.update { it.copy(operationProgress = null) }
+                emitMessage(app.getString(R.string.msg_pick_error, e.message.orEmpty()))
+            }
+        }
+    }
+
+    private suspend fun resolvePickedUri(item: FileItem, remote: NetworkLocation?): Uri = withContext(Dispatchers.IO) {
+        if (remote != null) {
+            val target = File(IncomingContent.sessionDir(app, "picked"), IncomingContent.sanitizeFileName(item.name))
+            remoteRepo.downloadRemoteFile(remote, item.path, target).getOrThrow()
+            return@withContext fileProviderUri(target)
+        }
+        val local = File(item.path)
+        if (local.isFile && local.canRead()) {
+            check(!IncomingContent.isAppPrivateFile(app, local)) { item.name }
+            fileProviderUri(local)
+        } else {
+            // Storage Access Framework documents: hand our grant over to the caller.
+            Uri.parse(requireNotNull(item.contentUri) { item.name })
+        }
+    }
+
+    private fun fileProviderUri(file: File): Uri =
+        FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
+
+    // -- Open with LibreCX: built-in viewers for files from other apps (CX Explorer file launcher) --
+
+    private fun handleViewIntent(intent: Intent) {
+        val uri = intent.data ?: run {
+            if (sessionMode == ExternalSessionMode.VIEWER) finishExternal()
+            return
+        }
+        if (uri.scheme == ContentResolver.SCHEME_FILE) {
+            val dir = File(uri.path.orEmpty())
+            if (dir.isDirectory) {
+                if (isBrowsableExternalFolder(dir)) openLocalDirectory(dir.absolutePath)
+                return
+            }
+        }
+        if (!IncomingContent.isSafeIncomingUri(app, uri)) {
+            val msg = app.getString(R.string.msg_blocked_uri)
+            if (sessionMode == ExternalSessionMode.VIEWER) finishExternal(message = msg) else emitMessage(msg)
+            return
+        }
+        val writable = intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
+        _uiState.update { it.copy(isPreparingExternal = true) }
+        activeTransferJob = viewModelScope.launch {
+            try {
+                val item = withContext(Dispatchers.IO) { IncomingContent.describeUri(app, uri, intent.type) }
+                val mime = PickRequest.normalizeMime(intent.type)?.takeUnless { it.contains('*') } ?: item.mimeType
+                val directFile = if (uri.scheme == ContentResolver.SCHEME_FILE) {
+                    File(uri.path.orEmpty()).takeIf { withContext(Dispatchers.IO) { it.isFile && it.canRead() } }
+                } else null
+                val isVideo = item.category == FileCategory.VIDEO ||
+                    (item.category != FileCategory.AUDIO && mime.startsWith("video/"))
+                val isAudio = !isVideo && (item.category == FileCategory.AUDIO || mime.startsWith("audio/"))
+                if (isVideo || isAudio) {
+                    // Media streams straight from the other app's URI: no copy needed.
+                    _uiState.update {
+                        it.copy(mediaPlayer = MediaPlayerState(items = listOf(item), currentIndex = 0, isVideo = isVideo))
+                    }
+                    return@launch
+                }
+                val local = directFile ?: stageForViewer(item)
+                when {
+                    SplitApkInstaller.isInstallablePackage(local.name) || mime == APK_MIME -> {
+                        emitMessage(app.getString(R.string.msg_preparing_install, local.name))
+                        SplitApkInstaller.installPackage(app, local).onFailure { err ->
+                            emitMessage(app.getString(R.string.msg_install_error, err.message.orEmpty()))
+                        }
+                    }
+                    FileUtils.isArchiveFile(local.name) -> openArchivePreview(local).join()
+                    item.category == FileCategory.IMAGE || mime.startsWith("image/") -> {
+                        val localItem = withContext(Dispatchers.IO) { FileUtils.toFileItem(local, includeChildCount = false) }
+                        _uiState.update {
+                            it.copy(
+                                imageViewer = ImageViewerState(
+                                    items = listOf(localItem),
+                                    currentIndex = 0,
+                                    resolvedLocalPath = local.absolutePath
+                                )
+                            )
+                        }
+                        loadExifForImageViewer(localItem, remoteLocation = null)
+                    }
+                    mime.startsWith("text/") || FileUtils.isEditableTextFile(local.name) || mime in TEXT_LIKE_MIMES ->
+                        openTextEditor(
+                            file = local,
+                            externalTarget = if (directFile == null) uri.toString() else null,
+                            externalTargetWritable = writable
+                        ).join()
+                    else -> emitMessage(app.getString(R.string.msg_unsupported_file))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                emitMessage(app.getString(R.string.msg_file_open_error, e.message.orEmpty()))
+            } finally {
+                _uiState.update { it.copy(isPreparingExternal = false) }
+            }
+        }
+    }
+
+    /** Copies a document from another app into cache so archive, image and text tools can use it as a file. */
+    private suspend fun stageForViewer(item: FileItem): File {
+        val title = app.getString(R.string.msg_preparing_files)
+        var done = 0L
+        _uiState.update {
+            it.copy(operationProgress = FileOperationProgress(title, item.name, 0, 1, 0L, item.size))
+        }
+        try {
+            return withContext(Dispatchers.IO) {
+                IncomingContent.copyToFile(app, item, File(IncomingContent.sessionDir(app, "view"), item.name)) { delta ->
+                    done += delta
+                    _uiState.update {
+                        it.copy(operationProgress = FileOperationProgress(title, item.name, 0, 1, done, item.size))
                     }
                 }
             }
+        } finally {
+            _uiState.update { it.copy(operationProgress = null) }
+        }
+    }
+
+    /** Finishes a VIEWER session as soon as the opened file has been closed (back to the calling app). */
+    private fun watchViewerSession() {
+        viewModelScope.launch {
+            var sawContent = false
+            uiState.map { s ->
+                s.isPreparingExternal || s.operationProgress != null || s.conflictPrompt != null ||
+                    s.textEditor != null || s.imageViewer != null || s.mediaPlayer != null ||
+                    s.archivePreview != null || s.properties != null ||
+                    s.destination != ScreenDestination.Home
+            }.distinctUntilChanged().collect { busy ->
+                if (busy) sawContent = true else if (sawContent) finishExternal(Activity.RESULT_OK)
+            }
+        }
+    }
+
+    private suspend fun saveTextBackToExternalSource(current: TextEditorState) {
+        val target = Uri.parse(current.externalTarget ?: return)
+        val written = withContext(Dispatchers.IO) {
+            runCatching {
+                check(current.externalTargetWritable) { "read-only" }
+                val resolver = app.contentResolver
+                val output = listOf("wt", "rwt", "w").firstNotNullOfOrNull { mode ->
+                    runCatching { resolver.openOutputStream(target, mode) }.getOrNull()
+                } ?: error("read-only")
+                output.use { out -> current.file.inputStream().use { it.copyTo(out) } }
+            }
+        }
+        if (written.isSuccess) {
+            emitMessage(app.getString(R.string.msg_saved_local, current.file.name))
+            _uiState.update { it.copy(textEditor = null) }
+            return
+        }
+        // The other app shared it read-only: keep the edit as a copy in Downloads instead of losing it.
+        val copy = withContext(Dispatchers.IO) {
+            runCatching {
+                FileUtils.uniqueTargetFile(localRepo.downloadsDirectory(), current.file.name)
+                    .also { current.file.copyTo(it) }
+            }.getOrNull()
+        }
+        if (copy != null) {
+            MediaScannerHelper.scanFile(app, copy)
+            emitMessage(app.getString(R.string.msg_saved_copy_downloads, copy.name))
+            _uiState.update { it.copy(textEditor = null) }
+        } else {
+            emitMessage(app.getString(R.string.msg_save_error, written.exceptionOrNull()?.message.orEmpty()))
+            _uiState.update { it.copy(textEditor = current.copy(isSaving = false)) }
+        }
+    }
+
+    // -- Home screen and Direct Share shortcuts to folders --
+
+    fun pinFolderShortcut(path: String) {
+        val dir = File(path)
+        if (!isBrowsableExternalFolder(dir)) {
+            emitMessage(app.getString(R.string.msg_folder_unavailable))
+            return
+        }
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(app)) {
+            emitMessage(app.getString(R.string.msg_shortcut_unsupported))
+            return
+        }
+        val label = dir.name.ifBlank { app.getString(R.string.label_storage) }
+        runCatching {
+            ShortcutManagerCompat.requestPinShortcut(app, folderShortcut("folder:${dir.absolutePath}", dir, label), null)
+        }.onFailure { emitMessage(app.getString(R.string.msg_shortcut_unsupported)) }
+    }
+
+    private fun folderShortcut(
+        id: String,
+        dir: File,
+        label: String,
+        shareCategories: Set<String> = emptySet(),
+        rank: Int = 0
+    ): ShortcutInfoCompat {
+        val intent = Intent(app, MainActivity::class.java).apply {
+            action = ACTION_OPEN_FOLDER
+            putExtra(EXTRA_PATH, dir.absolutePath)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+        return ShortcutInfoCompat.Builder(app, id)
+            .setShortLabel(label)
+            .setLongLabel(dir.absolutePath)
+            .setIcon(IconCompat.createWithResource(app, R.mipmap.ic_shortcut_folder))
+            .setIntent(intent)
+            .setRank(rank)
+            .apply {
+                if (shareCategories.isNotEmpty()) {
+                    setCategories(shareCategories)
+                    setLongLived(true)
+                }
+            }
+            .build()
+    }
+
+    /**
+     * Publishes bookmarked folders as Direct Share targets ("Save to → Camera backup" straight from the
+     * share sheet) and as launcher long-press shortcuts.
+     */
+    private fun publishFolderShareTargets() {
+        viewModelScope.launch {
+            settingsRepo.bookmarksFlow
+                .map { list -> list.map { it.name to it.path } }
+                .distinctUntilChanged()
+                .collect { bookmarked ->
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            val shortcuts = bookmarked
+                                .map { (name, path) -> name to File(path) }
+                                .filter { (_, dir) -> dir.isDirectory }
+                                .take(MAX_SHARE_TARGETS)
+                                .mapIndexed { rank, (name, dir) ->
+                                    folderShortcut(
+                                        id = SHARE_FOLDER_SHORTCUT_PREFIX + dir.absolutePath,
+                                        dir = dir,
+                                        label = name.ifBlank { dir.name },
+                                        shareCategories = setOf(SHARE_TARGET_CATEGORY),
+                                        rank = rank
+                                    )
+                                }
+                            val keep = shortcuts.map { it.id }.toSet()
+                            val stale = ShortcutManagerCompat.getDynamicShortcuts(app)
+                                .map { it.id }
+                                .filter { it.startsWith(SHARE_FOLDER_SHORTCUT_PREFIX) && it !in keep }
+                            if (stale.isNotEmpty()) ShortcutManagerCompat.removeLongLivedShortcuts(app, stale)
+                            ShortcutManagerCompat.setDynamicShortcuts(app, shortcuts)
+                        }
+                    }
+                }
         }
     }
 
@@ -1285,7 +1867,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         emitMessage(app.getString(R.string.msg_clipboard_queued, items.size, verb))
     }
 
-    fun clearClipboard() = _uiState.update { it.copy(clipboard = null) }
+    fun clearClipboard() {
+        val clip = _uiState.value.clipboard
+        if (clip?.operation == ClipboardOperation.IMPORT && sessionMode == ExternalSessionMode.SAVE_TO) {
+            finishExternal()
+            return
+        }
+        _uiState.update { it.copy(clipboard = null) }
+    }
 
     fun resolveConflict(action: ConflictAction, applyToAll: Boolean) {
         _uiState.update { it.copy(conflictPrompt = null) }
@@ -1303,6 +1892,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pasteClipboardHere() {
         val clip = _uiState.value.clipboard ?: return
+        if (clip.operation == ClipboardOperation.IMPORT) {
+            importClipboardHere(clip)
+            return
+        }
         val dest = _uiState.value.destination
         val remoteSource = clip.remoteSourceLocation
 
@@ -1462,7 +2055,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(operationProgress = p) }
             }
             val result = when (clip.operation) {
-                ClipboardOperation.COPY -> localRepo.copyItems(sources, targetDir, conflictHandler, progressHandler)
+                ClipboardOperation.COPY, ClipboardOperation.IMPORT ->
+                    localRepo.copyItems(sources, targetDir, conflictHandler, progressHandler)
                 ClipboardOperation.MOVE -> localRepo.moveItems(sources, targetDir, conflictHandler, progressHandler)
             }
             _uiState.update { it.copy(operationProgress = null, conflictPrompt = null) }
@@ -1647,7 +2241,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentDest = _uiState.value.destination
         viewModelScope.launch {
             val destDir = withContext(Dispatchers.IO) {
-                val parent = archiveFile.parentFile ?: localRepo.downloadsDirectory()
+                // Archives opened from another app are staged in cache: extract them to Downloads instead.
+                val parent = archiveFile.parentFile
+                    ?.takeUnless { IncomingContent.isInsideSessionCache(app, archiveFile) }
+                    ?: localRepo.downloadsDirectory()
                 val baseName = archiveFile.name
                     .removeSuffix(".tar.gz").removeSuffix(".tar.bz2").removeSuffix(".tar.xz")
                     .substringBeforeLast('.')
@@ -1666,7 +2263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openArchivePreview(archiveFile: File) {
+    fun openArchivePreview(archiveFile: File): Job =
         viewModelScope.launch {
             val sizeBytes = withContext(Dispatchers.IO) { runCatching { archiveFile.length() }.getOrDefault(0L) }
             localRepo.listArchiveEntries(archiveFile).fold(
@@ -1676,15 +2273,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure = { emitMessage(app.getString(R.string.msg_archive_open_error, it.message.orEmpty())) }
             )
         }
-    }
 
     fun closeArchivePreview() = _uiState.update { it.copy(archivePreview = null) }
 
     fun openTextEditor(
         file: File,
         charsetName: String = "UTF-8",
-        remoteTarget: Pair<NetworkLocation, String>? = null
-    ) {
+        remoteTarget: Pair<NetworkLocation, String>? = null,
+        externalTarget: String? = null,
+        externalTargetWritable: Boolean = false
+    ): Job =
         viewModelScope.launch {
             val cs = runCatching { Charset.forName(charsetName) }.getOrDefault(Charsets.UTF_8)
             localRepo.readTextFileBounded(file, cs, maxChars = TEXT_VIEW_MAX_CHARS).fold(
@@ -1703,7 +2301,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 remoteTarget = remoteTarget,
                                 totalFileBytes = result.totalFileBytes,
                                 isTruncated = result.isTruncated,
-                                isReadOnlyLargeFile = readOnlyLarge
+                                isReadOnlyLargeFile = readOnlyLarge,
+                                externalTarget = externalTarget,
+                                externalTargetWritable = externalTargetWritable
                             )
                         )
                     }
@@ -1711,7 +2311,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 onFailure = { emitMessage(app.getString(R.string.msg_file_open_error, it.message.orEmpty())) }
             )
         }
-    }
 
     fun openTextEditorFileExternally() {
         val current = _uiState.value.textEditor ?: return
@@ -1721,7 +2320,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reloadTextEditorCharset(charsetName: String) {
         val current = _uiState.value.textEditor ?: return
-        openTextEditor(current.file, charsetName, current.remoteTarget)
+        openTextEditor(
+            current.file,
+            charsetName,
+            current.remoteTarget,
+            current.externalTarget,
+            current.externalTargetWritable
+        )
     }
 
     fun saveTextEditorContent(newContent: String) {
@@ -1735,6 +2340,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val cs = runCatching { Charset.forName(current.charsetName) }.getOrDefault(Charsets.UTF_8)
             localRepo.writeTextFile(current.file, newContent, cs).fold(
                 onSuccess = {
+                    if (current.externalTarget != null) {
+                        saveTextBackToExternalSource(current)
+                        return@fold
+                    }
                     val remote = current.remoteTarget
                     if (remote != null) {
                         val (location, remoteParentDir) = remote
@@ -2158,6 +2767,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val ACTION_OPEN_SECTION = "org.librecx.explorer.action.OPEN_SECTION"
         const val EXTRA_SECTION = "section"
+        const val ACTION_OPEN_FOLDER = "org.librecx.explorer.action.OPEN_FOLDER"
+        const val EXTRA_PATH = "path"
+        const val SHARE_FOLDER_SHORTCUT_PREFIX = "share_folder:"
+        const val SHARE_TARGET_CATEGORY = "org.librecx.explorer.category.SAVE_TO_FOLDER"
+        const val MAX_SHARE_TARGETS = 4
+        private const val APK_MIME = "application/vnd.android.package-archive"
+        private val TEXT_LIKE_MIMES = setOf(
+            "application/json", "application/xml", "application/javascript", "application/x-sh",
+            "application/x-yaml", "application/yaml", "application/toml", "application/x-subrip"
+        )
         const val TEXT_VIEW_MAX_CHARS = 2_000_000
         const val TEXT_EDIT_SAFE_BYTES = 128_000L
         const val TEXT_EDIT_SAFE_CHARS = 120_000

@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">Không thể mở ứng dụng</string>
     <string name="msg_open_app_info_error">Không thể mở thông tin ứng dụng</string>
     <string name="msg_uninstall_error">Không thể bắt đầu gỡ cài đặt</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Lưu vào LibreCX</string>
+    <string name="import_hint">%1$d mục từ ứng dụng khác — mở một thư mục và nhấn Lưu tại đây</string>
+    <string name="action_save_here_count">Lưu tại đây (%1$d)</string>
+    <string name="action_choose_folder">Chọn thư mục</string>
+    <string name="msg_saving_to">Đang lưu vào %1$s</string>
+    <string name="msg_saved_items_to">Đã lưu %1$d mục vào %2$s</string>
+    <string name="msg_nothing_to_save">Không có gì để lưu</string>
+    <string name="msg_blocked_uri">Không thể mở tệp này vì lý do bảo mật</string>
+    <string name="shared_text_name">Văn bản được chia sẻ</string>
+    <string name="msg_saf_write_error">Không thể ghi vào thư mục này</string>
+    <string name="picker_title_single">Chọn một tệp</string>
+    <string name="picker_title_multiple">Chọn một hoặc nhiều tệp</string>
+    <string name="picker_requested_by">Cho %1$s</string>
+    <string name="action_select_count">Chọn (%1$d)</string>
+    <string name="msg_preparing_files">Đang chuẩn bị tệp…</string>
+    <string name="msg_pick_error">Không thể gửi tệp: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX không thể mở loại tệp này</string>
+    <string name="msg_saved_copy_downloads">Tệp gốc chỉ đọc nên một bản sao đã được lưu vào Tải xuống: %1$s</string>
+    <string name="action_add_to_home">Thêm vào màn hình chính</string>
+    <string name="msg_shortcut_unsupported">Trình khởi chạy của bạn không hỗ trợ lối tắt</string>
+    <string name="msg_folder_unavailable">Thư mục này không còn khả dụng</string>
 </resources>

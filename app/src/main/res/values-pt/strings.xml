@@ -536,4 +536,27 @@
     <string name="msg_open_app_error">Não foi possível abrir a app</string>
     <string name="msg_open_app_info_error">Não foi possível abrir a info da app</string>
     <string name="msg_uninstall_error">Não foi possível iniciar a desinstalação</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Guardar no LibreCX</string>
+    <string name="import_hint">%1$d item(ns) de outra app — abra uma pasta e toque em Guardar aqui</string>
+    <string name="action_save_here_count">Guardar aqui (%1$d)</string>
+    <string name="action_choose_folder">Escolher pasta</string>
+    <string name="msg_saving_to">A guardar em %1$s</string>
+    <string name="msg_saved_items_to">%1$d item(ns) guardado(s) em %2$s</string>
+    <string name="msg_nothing_to_save">Nada para guardar</string>
+    <string name="msg_blocked_uri">Por segurança, este ficheiro não pode ser aberto</string>
+    <string name="shared_text_name">Texto partilhado</string>
+    <string name="msg_saf_write_error">Não foi possível escrever nesta pasta</string>
+    <string name="picker_title_single">Selecione um ficheiro</string>
+    <string name="picker_title_multiple">Selecione um ou mais ficheiros</string>
+    <string name="picker_requested_by">Para %1$s</string>
+    <string name="action_select_count">Selecionar (%1$d)</string>
+    <string name="msg_preparing_files">A preparar ficheiros…</string>
+    <string name="msg_pick_error">Não foi possível enviar o ficheiro: %1$s</string>
+    <string name="msg_unsupported_file">O LibreCX não consegue abrir este tipo de ficheiro</string>
+    <string name="msg_saved_copy_downloads">O original é só de leitura; foi guardada uma cópia em Transferências: %1$s</string>
+    <string name="action_add_to_home">Adicionar ao ecrã principal</string>
+    <string name="msg_shortcut_unsupported">O seu launcher não suporta atalhos</string>
+    <string name="msg_folder_unavailable">Esta pasta já não está disponível</string>
 </resources>

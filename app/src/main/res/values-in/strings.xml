@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">Tidak dapat membuka aplikasi</string>
     <string name="msg_open_app_info_error">Tidak dapat membuka info aplikasi</string>
     <string name="msg_uninstall_error">Tidak dapat memulai penghapusan instalan</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Simpan ke LibreCX</string>
+    <string name="import_hint">%1$d item dari aplikasi lain — buka folder lalu ketuk Simpan di sini</string>
+    <string name="action_save_here_count">Simpan di sini (%1$d)</string>
+    <string name="action_choose_folder">Pilih folder</string>
+    <string name="msg_saving_to">Menyimpan ke %1$s</string>
+    <string name="msg_saved_items_to">%1$d item disimpan ke %2$s</string>
+    <string name="msg_nothing_to_save">Tidak ada yang perlu disimpan</string>
+    <string name="msg_blocked_uri">File ini tidak dapat dibuka karena alasan keamanan</string>
+    <string name="shared_text_name">Teks yang dibagikan</string>
+    <string name="msg_saf_write_error">Tidak dapat menulis ke folder ini</string>
+    <string name="picker_title_single">Pilih file</string>
+    <string name="picker_title_multiple">Pilih satu atau beberapa file</string>
+    <string name="picker_requested_by">Untuk %1$s</string>
+    <string name="action_select_count">Pilih (%1$d)</string>
+    <string name="msg_preparing_files">Menyiapkan file…</string>
+    <string name="msg_pick_error">Tidak dapat mengirim file: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX tidak dapat membuka jenis file ini</string>
+    <string name="msg_saved_copy_downloads">File asli hanya-baca, jadi salinan disimpan ke Download: %1$s</string>
+    <string name="action_add_to_home">Tambahkan ke layar utama</string>
+    <string name="msg_shortcut_unsupported">Peluncur Anda tidak mendukung pintasan</string>
+    <string name="msg_folder_unavailable">Folder ini sudah tidak tersedia</string>
 </resources>

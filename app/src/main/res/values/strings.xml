@@ -575,4 +575,27 @@
     <string name="msg_open_app_error">Could not open app</string>
     <string name="msg_open_app_info_error">Could not open app info</string>
     <string name="msg_uninstall_error">Could not start uninstall</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Save to LibreCX</string>
+    <string name="import_hint">%1$d item(s) from another app — open a folder and tap Save here</string>
+    <string name="action_save_here_count">Save here (%1$d)</string>
+    <string name="action_choose_folder">Choose folder</string>
+    <string name="msg_saving_to">Saving to %1$s</string>
+    <string name="msg_saved_items_to">%1$d item(s) saved to %2$s</string>
+    <string name="msg_nothing_to_save">Nothing to save</string>
+    <string name="msg_blocked_uri">This file can\'t be opened for security reasons</string>
+    <string name="shared_text_name">Shared text</string>
+    <string name="msg_saf_write_error">Could not write to this folder</string>
+    <string name="picker_title_single">Select a file</string>
+    <string name="picker_title_multiple">Select one or more files</string>
+    <string name="picker_requested_by">For %1$s</string>
+    <string name="action_select_count">Select (%1$d)</string>
+    <string name="msg_preparing_files">Preparing files…</string>
+    <string name="msg_pick_error">Could not send the file: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX can\'t open this type of file</string>
+    <string name="msg_saved_copy_downloads">The original is read-only, so a copy was saved to Downloads: %1$s</string>
+    <string name="action_add_to_home">Add to home screen</string>
+    <string name="msg_shortcut_unsupported">Your launcher doesn\'t support shortcuts</string>
+    <string name="msg_folder_unavailable">This folder is no longer available</string>
 </resources>

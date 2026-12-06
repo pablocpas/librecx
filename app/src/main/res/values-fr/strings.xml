@@ -536,4 +536,27 @@
     <string name="msg_open_app_error">Impossible d\'ouvrir l\'appli</string>
     <string name="msg_open_app_info_error">Impossible d\'ouvrir les infos de l\'appli</string>
     <string name="msg_uninstall_error">Impossible de démarrer la désinstallation</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Enregistrer dans LibreCX</string>
+    <string name="import_hint">%1$d élément(s) d\'une autre app — ouvrez un dossier et appuyez sur Enregistrer ici</string>
+    <string name="action_save_here_count">Enregistrer ici (%1$d)</string>
+    <string name="action_choose_folder">Choisir un dossier</string>
+    <string name="msg_saving_to">Enregistrement dans %1$s</string>
+    <string name="msg_saved_items_to">%1$d élément(s) enregistré(s) dans %2$s</string>
+    <string name="msg_nothing_to_save">Rien à enregistrer</string>
+    <string name="msg_blocked_uri">Pour des raisons de sécurité, ce fichier ne peut pas être ouvert</string>
+    <string name="shared_text_name">Texte partagé</string>
+    <string name="msg_saf_write_error">Impossible d\'écrire dans ce dossier</string>
+    <string name="picker_title_single">Sélectionnez un fichier</string>
+    <string name="picker_title_multiple">Sélectionnez un ou plusieurs fichiers</string>
+    <string name="picker_requested_by">Pour %1$s</string>
+    <string name="action_select_count">Sélectionner (%1$d)</string>
+    <string name="msg_preparing_files">Préparation des fichiers…</string>
+    <string name="msg_pick_error">Impossible d\'envoyer le fichier : %1$s</string>
+    <string name="msg_unsupported_file">LibreCX ne peut pas ouvrir ce type de fichier</string>
+    <string name="msg_saved_copy_downloads">L\'original est en lecture seule ; une copie a été enregistrée dans Téléchargements : %1$s</string>
+    <string name="action_add_to_home">Ajouter à l\'écran d\'accueil</string>
+    <string name="msg_shortcut_unsupported">Votre lanceur ne prend pas en charge les raccourcis</string>
+    <string name="msg_folder_unavailable">Ce dossier n\'est plus disponible</string>
 </resources>

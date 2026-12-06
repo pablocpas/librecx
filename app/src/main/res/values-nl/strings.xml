@@ -535,4 +535,27 @@
     <string name="msg_open_app_error">Kan app niet openen</string>
     <string name="msg_open_app_info_error">Kan app-info niet openen</string>
     <string name="msg_uninstall_error">Kan verwijderen niet starten</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">Opslaan in LibreCX</string>
+    <string name="import_hint">%1$d item(s) uit een andere app — open een map en tik op Hier opslaan</string>
+    <string name="action_save_here_count">Hier opslaan (%1$d)</string>
+    <string name="action_choose_folder">Map kiezen</string>
+    <string name="msg_saving_to">Opslaan in %1$s</string>
+    <string name="msg_saved_items_to">%1$d item(s) opgeslagen in %2$s</string>
+    <string name="msg_nothing_to_save">Niets om op te slaan</string>
+    <string name="msg_blocked_uri">Dit bestand kan om veiligheidsredenen niet worden geopend</string>
+    <string name="shared_text_name">Gedeelde tekst</string>
+    <string name="msg_saf_write_error">Kan niet naar deze map schrijven</string>
+    <string name="picker_title_single">Selecteer een bestand</string>
+    <string name="picker_title_multiple">Selecteer een of meer bestanden</string>
+    <string name="picker_requested_by">Voor %1$s</string>
+    <string name="action_select_count">Selecteren (%1$d)</string>
+    <string name="msg_preparing_files">Bestanden voorbereiden…</string>
+    <string name="msg_pick_error">Kan het bestand niet verzenden: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX kan dit bestandstype niet openen</string>
+    <string name="msg_saved_copy_downloads">Het origineel is alleen-lezen; er is een kopie opgeslagen in Downloads: %1$s</string>
+    <string name="action_add_to_home">Toevoegen aan startscherm</string>
+    <string name="msg_shortcut_unsupported">Je launcher ondersteunt geen snelkoppelingen</string>
+    <string name="msg_folder_unavailable">Deze map is niet meer beschikbaar</string>
 </resources>

@@ -534,4 +534,27 @@
     <string name="msg_open_app_error">앱을 열 수 없음</string>
     <string name="msg_open_app_info_error">앱 정보를 열 수 없음</string>
     <string name="msg_uninstall_error">제거를 시작할 수 없음</string>
+
+    <!-- Integration with other apps: Save to, file picker, Open with, shortcuts -->
+    <string name="share_target_save_to">LibreCX에 저장</string>
+    <string name="import_hint">다른 앱의 항목 %1$d개 — 폴더를 열고 여기에 저장을 탭하세요</string>
+    <string name="action_save_here_count">여기에 저장 (%1$d)</string>
+    <string name="action_choose_folder">폴더 선택</string>
+    <string name="msg_saving_to">%1$s에 저장 중</string>
+    <string name="msg_saved_items_to">%1$d개 항목을 %2$s에 저장했습니다</string>
+    <string name="msg_nothing_to_save">저장할 항목이 없습니다</string>
+    <string name="msg_blocked_uri">보안상의 이유로 이 파일을 열 수 없습니다</string>
+    <string name="shared_text_name">공유된 텍스트</string>
+    <string name="msg_saf_write_error">이 폴더에 쓸 수 없습니다</string>
+    <string name="picker_title_single">파일 선택</string>
+    <string name="picker_title_multiple">하나 이상의 파일 선택</string>
+    <string name="picker_requested_by">%1$s용</string>
+    <string name="action_select_count">선택 (%1$d)</string>
+    <string name="msg_preparing_files">파일 준비 중…</string>
+    <string name="msg_pick_error">파일을 보낼 수 없습니다: %1$s</string>
+    <string name="msg_unsupported_file">LibreCX에서 이 파일 형식을 열 수 없습니다</string>
+    <string name="msg_saved_copy_downloads">원본이 읽기 전용이라 사본을 다운로드에 저장했습니다: %1$s</string>
+    <string name="action_add_to_home">홈 화면에 추가</string>
+    <string name="msg_shortcut_unsupported">런처가 바로가기를 지원하지 않습니다</string>
+    <string name="msg_folder_unavailable">이 폴더는 더 이상 사용할 수 없습니다</string>
 </resources>
