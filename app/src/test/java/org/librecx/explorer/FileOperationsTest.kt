@@ -72,6 +72,62 @@ class FileOperationsTest {
     }
 
     @Test
+    fun recursiveSearchIgnoresAccentsAndMatchesAllWords() = runTest {
+        val root = tempFolder.root
+        val music = File(root, "Música/Álbumes").apply { mkdirs() }
+        File(music, "Canción de Verano.mp3").writeText("x")
+        File(music, "verano_otra.txt").writeText("x")
+        File(root, "Documentos").mkdirs()
+        File(root, "Documentos/Factura Enero 2024.pdf").writeText("x")
+        File(root, ".oculto").mkdirs()
+        File(root, ".oculto/cancion secreta.mp3").writeText("x")
+
+        val accentless = repo.searchDirectory(root.absolutePath, "cancion", showHidden = false)
+        assertEquals(listOf("Canción de Verano.mp3"), accentless.map { it.name })
+
+        val folder = repo.searchDirectory(root.absolutePath, "MUSICA", showHidden = false)
+        assertEquals(listOf("Música"), folder.map { it.name })
+        assertTrue(folder.single().isDirectory)
+
+        val words = repo.searchDirectory(root.absolutePath, "  enero   factura ", showHidden = false)
+        assertEquals(listOf("Factura Enero 2024.pdf"), words.map { it.name })
+
+        val withHidden = repo.searchDirectory(root.absolutePath, "cancion", showHidden = true)
+        assertEquals(2, withHidden.size)
+
+        val audioOnly = repo.searchDirectory(
+            root.absolutePath, "verano", showHidden = false,
+            filter = SearchFilter(category = FileCategory.AUDIO)
+        )
+        assertEquals(listOf("Canción de Verano.mp3"), audioOnly.map { it.name })
+    }
+
+    @Test
+    fun recursiveSearchSurvivesSymlinkLoopsAndHonoursLimit() = runTest {
+        val root = tempFolder.newFolder("tree")
+        repeat(30) { i ->
+            val dir = File(root, "dir_$i").apply { mkdirs() }
+            File(dir, "hit_$i.txt").writeText("x")
+        }
+        runCatching { java.nio.file.Files.createSymbolicLink(File(root, "dir_0/loop").toPath(), root.toPath()) }
+
+        val all = repo.searchDirectory(root.absolutePath, "hit_", showHidden = false)
+        assertEquals(30, all.size)
+        assertEquals(30, all.map { it.path }.toSet().size)
+
+        val limited = repo.searchDirectory(root.absolutePath, "hit_", showHidden = false, maxResults = 5)
+        assertEquals(5, limited.size)
+    }
+
+    @Test
+    fun searchTokensNormalizeQueries() {
+        assertEquals(listOf("cancion", "ano"), FileUtils.searchTokens("  Canción   AÑO "))
+        assertTrue(FileUtils.searchTokens("   ").isEmpty())
+        assertTrue(FileUtils.nameMatchesTokens("Año Nuevo.JPG", FileUtils.searchTokens("nuevo ano")))
+        assertFalse(FileUtils.nameMatchesTokens("Año Nuevo.JPG", FileUtils.searchTokens("nuevo viejo")))
+    }
+
+    @Test
     fun conflictResolutionOverwriteSkipAndRename() = runTest {
         val src = tempFolder.newFolder("src")
         val dst = tempFolder.newFolder("dst")

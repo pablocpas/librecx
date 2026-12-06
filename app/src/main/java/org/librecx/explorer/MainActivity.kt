@@ -314,6 +314,7 @@ private fun LibreCxRoot(
                             searchQuery = uiState.searchQuery,
                             searchFilter = uiState.searchFilter,
                             isRecursiveSearch = uiState.isRecursiveSearch,
+                            searchResultsActive = uiState.searchResultsActive,
                             onNavigateBack = { viewModel.navigateBack() },
                             onNavigateUp = { viewModel.navigateUpOneLevel() },
                             onGoHome = { viewModel.goHome() },

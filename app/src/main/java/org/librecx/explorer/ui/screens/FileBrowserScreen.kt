@@ -133,6 +133,7 @@ fun FileBrowserScreen(
     searchQuery: String,
     searchFilter: SearchFilter,
     isRecursiveSearch: Boolean,
+    searchResultsActive: Boolean,
     onNavigateBack: () -> Unit,
     onNavigateUp: () -> Unit,
     onGoHome: () -> Unit,
@@ -227,10 +228,13 @@ fun FileBrowserScreen(
         else -> stringResource(R.string.browser_explorer)
     }
 
-    val filteredItems = remember(items, searchQuery, searchFilter, isRecursiveSearch, pickRequest) {
+    val filteredItems = remember(items, searchQuery, searchFilter, searchResultsActive, pickRequest) {
+        // Recursive results were already matched by the repository; anything else is the plain
+        // folder listing and gets filtered here (same accent-insensitive, multi-word rules).
+        val tokens = if (searchResultsActive) emptyList() else FileUtils.searchTokens(searchQuery)
         items.filter { item ->
-            val qMatch = searchQuery.isBlank() || isRecursiveSearch || item.name.contains(searchQuery.trim(), ignoreCase = true)
-            val fMatch = !searchFilter.isActive || isRecursiveSearch || FileUtils.matchesSearchFilter(item, searchFilter)
+            val qMatch = FileUtils.nameMatchesTokens(item.name, tokens)
+            val fMatch = !searchFilter.isActive || searchResultsActive || FileUtils.matchesSearchFilter(item, searchFilter)
             val pickMatch = pickRequest?.accepts(item) ?: true
             qMatch && fMatch && pickMatch
         }

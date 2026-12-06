@@ -28,9 +28,16 @@ import org.librecx.explorer.data.model.SortField
 import org.librecx.explorer.data.model.SortOrder
 import org.librecx.explorer.data.model.StorageVolumeInfo
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
+
+/** How often a running recursive search pushes partial results to the UI. */
+private const val SEARCH_PROGRESS_INTERVAL_NS = 120_000_000L
 
 class LocalFileRepository(private val context: Context? = null) {
 
@@ -177,45 +184,79 @@ class LocalFileRepository(private val context: Context? = null) {
         result
     }
 
+    /**
+     * Breadth-first recursive name search (shallow matches come first).
+     *
+     * Performance notes: each entry costs a single lstat via [Files.readAttributes] with
+     * NOFOLLOW_LINKS, instead of the old isDirectory + length + lastModified + isSymbolicLink +
+     * canonicalPath chain (canonicalPath alone walks every path component). Symlinked folders are
+     * never descended into, so no visited set is needed to break cycles.
+     *
+     * [onProgress] receives snapshots of the matches found so far (throttled), so the UI can show
+     * results while the walk is still running.
+     */
     suspend fun searchDirectory(
         rootPath: String,
         query: String,
         showHidden: Boolean,
         filter: SearchFilter = SearchFilter(),
-        maxResults: Int = 300
+        maxResults: Int = 500,
+        onProgress: (List<FileItem>) -> Unit = {}
     ): List<FileItem> = withContext(Dispatchers.IO) {
-        if (query.isBlank() && !filter.isActive) return@withContext emptyList()
+        val tokens = FileUtils.searchTokens(query)
+        if (tokens.isEmpty() && !filter.isActive) return@withContext emptyList()
         val root = File(rootPath)
-        if (!root.exists() || !root.isDirectory) return@withContext emptyList()
-        val lowerQuery = query.trim().lowercase()
-        val matches = mutableListOf<FileItem>()
-        val visited = HashSet<String>(128)
-        runCatching { root.canonicalPath }.getOrNull()?.let { visited.add(it) }
-        val queue = ArrayDeque<File>()
-        queue.add(root)
+        if (!root.isDirectory) return@withContext emptyList()
+
+        val matches = ArrayList<FileItem>()
+        var lastEmitAt = System.nanoTime()
+        var emittedCount = 0
+        val queue = ArrayDeque<Path>()
+        queue.add(root.toPath())
+
         while (queue.isNotEmpty() && matches.size < maxResults) {
             coroutineContext.ensureActive()
-            val current = queue.removeFirst()
-            val children = current.listFiles() ?: continue
-            for (child in children) {
-                if (!showHidden && child.name.startsWith(".")) continue
-                val nameMatches = lowerQuery.isEmpty() || child.name.lowercase().contains(lowerQuery)
-                if (nameMatches) {
-                    val item = FileUtils.toFileItemFast(child)
-                    if (FileUtils.matchesSearchFilter(item, filter)) {
-                        matches.add(item)
-                        if (matches.size >= maxResults) break
-                    }
+            val dir = queue.removeFirst()
+            val stream = runCatching { Files.newDirectoryStream(dir) }.getOrNull() ?: continue
+            stream.use { entries ->
+                for (child in entries) {
+                    val name = child.fileName?.toString() ?: continue
+                    if (!showHidden && name.startsWith(".")) continue
+                    val attrs = runCatching {
+                        Files.readAttributes(child, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+                    }.getOrNull() ?: continue
+
+                    // A symlink to a folder is listed as a match (by its target) but never walked.
+                    val isDir = attrs.isDirectory || (attrs.isSymbolicLink && Files.isDirectory(child))
+                    if (attrs.isDirectory) queue.add(child)
+
+                    if (!FileUtils.nameMatchesTokens(name, tokens)) continue
+                    val size = if (isDir) 0L else attrs.size()
+                    val modified = attrs.lastModifiedTime().toMillis()
+                    val item = FileItem(
+                        path = child.toString(),
+                        name = name,
+                        isDirectory = isDir,
+                        size = size,
+                        lastModified = modified,
+                        mimeType = "",
+                        category = FileUtils.classifyFile(name, isDir),
+                        isHidden = name.startsWith("."),
+                        childCount = null,
+                        formattedSize = if (isDir) "" else FileUtils.formatSize(size),
+                        formattedDate = FileUtils.formatDate(modified)
+                    )
+                    if (!FileUtils.matchesSearchFilter(item, filter)) continue
+                    matches.add(item)
+                    if (matches.size >= maxResults) break
                 }
-                if (child.isDirectory) {
-                    val isSymlink = runCatching { java.nio.file.Files.isSymbolicLink(child.toPath()) }.getOrDefault(false)
-                    if (!isSymlink) {
-                        val canonical = runCatching { child.canonicalPath }.getOrNull()
-                        if (canonical != null && visited.add(canonical)) {
-                            queue.add(child)
-                        }
-                    }
-                }
+            }
+            val now = System.nanoTime()
+            if (matches.size > emittedCount && now - lastEmitAt >= SEARCH_PROGRESS_INTERVAL_NS) {
+                coroutineContext.ensureActive()
+                onProgress(matches.toList())
+                emittedCount = matches.size
+                lastEmitAt = now
             }
         }
         matches

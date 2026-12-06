@@ -177,6 +177,8 @@ data class MainUiState(
     val searchFilter: SearchFilter = SearchFilter(),
     val isSearchActive: Boolean = false,
     val isRecursiveSearch: Boolean = false,
+    /** True while [browserItems] holds recursive search results instead of the folder listing. */
+    val searchResultsActive: Boolean = false,
     val clipboard: ClipboardState? = null,
     val operationProgress: FileOperationProgress? = null,
     val conflictPrompt: ConflictPrompt? = null,
@@ -367,6 +369,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isSearchActive = false,
                 searchQuery = "",
                 searchFilter = SearchFilter(),
+                isRecursiveSearch = false,
+                searchResultsActive = false,
                 browserError = null
             )
         }
@@ -383,6 +387,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isSearchActive = false,
                 searchQuery = "",
                 searchFilter = SearchFilter(),
+                isRecursiveSearch = false,
+                searchResultsActive = false,
                 browserError = null
             )
         }
@@ -473,6 +479,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     isSearchActive = false,
                     searchQuery = "",
                     searchFilter = SearchFilter(),
+                    isRecursiveSearch = false,
+                    searchResultsActive = false,
                     browserError = null
                 )
             }
@@ -576,6 +584,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isSearchActive = false,
                 searchQuery = "",
                 searchFilter = SearchFilter(),
+                isRecursiveSearch = false,
+                searchResultsActive = false,
                 browserError = null
             )
         }
@@ -584,6 +594,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadLocalDirectory(path: String, cached: CachedDir? = null) {
+        val state = _uiState.value
+        if (state.searchResultsActive && (state.destination as? ScreenDestination.LocalBrowser)?.path == path) {
+            // A refresh after delete/rename/paste must not swap search results for the raw folder.
+            runRecursiveSearch(path, state.searchQuery, state.searchFilter, debounce = false)
+            return
+        }
         browserLoadJob?.cancel()
         childCountJob?.cancel()
         browserLoadJob = viewModelScope.launch {
@@ -976,24 +992,57 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun closeSearch() {
         _uiState.update {
-            it.copy(isSearchActive = false, searchQuery = "", searchFilter = SearchFilter(), isRecursiveSearch = false)
+            it.copy(
+                isSearchActive = false,
+                searchQuery = "",
+                searchFilter = SearchFilter(),
+                isRecursiveSearch = false,
+                searchResultsActive = false
+            )
         }
         reloadDestination(_uiState.value.destination)
     }
 
     fun updateSearch(query: String, recursive: Boolean = _uiState.value.isRecursiveSearch, filter: SearchFilter = _uiState.value.searchFilter) {
+        val previous = _uiState.value
         _uiState.update { it.copy(searchQuery = query, isRecursiveSearch = recursive, searchFilter = filter) }
-        val dest = _uiState.value.destination
-        if (dest is ScreenDestination.LocalBrowser && recursive && (query.length >= 2 || filter.isActive)) {
+        val dest = previous.destination as? ScreenDestination.LocalBrowser ?: return
+
+        val wantsRecursive = recursive && (query.trim().length >= MIN_RECURSIVE_QUERY_LENGTH || filter.isActive)
+        if (wantsRecursive) {
+            val unchanged = previous.searchResultsActive &&
+                previous.isRecursiveSearch &&
+                FileUtils.searchTokens(previous.searchQuery) == FileUtils.searchTokens(query) &&
+                previous.searchFilter == filter
+            if (!unchanged) runRecursiveSearch(dest.path, query, filter, debounce = true)
+        } else if (previous.searchResultsActive) {
+            // Back to plain folder filtering (recursive switched off, or query too short):
+            // drop the stale recursive results and show this folder again, filtered in the UI.
             browserLoadJob?.cancel()
-            browserLoadJob = viewModelScope.launch {
-                delay(220L)
-                _uiState.update { it.copy(isBrowserLoading = true) }
-                val matches = localRepo.searchDirectory(dest.path, query, settings.value.showHiddenFiles, filter)
-                _uiState.update { it.copy(browserItems = matches, isBrowserLoading = false) }
+            _uiState.update {
+                it.copy(
+                    searchResultsActive = false,
+                    isBrowserLoading = false,
+                    browserItems = directoryCache[dest.path]?.items ?: emptyList()
+                )
             }
-        } else if (dest is ScreenDestination.LocalBrowser && query.isEmpty() && !filter.isActive) {
             loadLocalDirectory(dest.path)
+        }
+    }
+
+    private fun runRecursiveSearch(rootPath: String, query: String, filter: SearchFilter, debounce: Boolean) {
+        browserLoadJob?.cancel()
+        childCountJob?.cancel()
+        browserLoadJob = viewModelScope.launch {
+            if (debounce) delay(SEARCH_DEBOUNCE_MS)
+            _uiState.update {
+                it.copy(browserItems = emptyList(), searchResultsActive = true, isBrowserLoading = true, browserError = null)
+            }
+            val job = coroutineContext[Job]
+            val matches = localRepo.searchDirectory(rootPath, query, settings.value.showHiddenFiles, filter) { partial ->
+                if (job?.isActive == true) _uiState.update { it.copy(browserItems = partial) }
+            }
+            _uiState.update { it.copy(browserItems = matches, isBrowserLoading = false) }
         }
     }
 
@@ -2773,6 +2822,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val SHARE_TARGET_CATEGORY = "org.librecx.explorer.category.SAVE_TO_FOLDER"
         const val MAX_SHARE_TARGETS = 4
         private const val APK_MIME = "application/vnd.android.package-archive"
+        private const val MIN_RECURSIVE_QUERY_LENGTH = 2
+        private const val SEARCH_DEBOUNCE_MS = 250L
         private val TEXT_LIKE_MIMES = setOf(
             "application/json", "application/xml", "application/javascript", "application/x-sh",
             "application/x-yaml", "application/yaml", "application/toml", "application/x-subrip"

@@ -16,6 +16,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.security.MessageDigest
+import java.text.Normalizer
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -112,6 +113,28 @@ object FileUtils {
         } else {
             String.format(Locale.ROOT, "%02d:%02d", minutes, seconds)
         }
+    }
+
+    private val combiningMarks = Regex("\\p{Mn}+")
+
+    /**
+     * Lowercases and strips diacritics so "cancion" finds "Canción.mp3" and "ARBOL" finds "árbol".
+     * Pure-ASCII names (the vast majority) skip the costly Unicode normalization.
+     */
+    fun normalizeForSearch(text: String): String {
+        val lower = text.lowercase(Locale.ROOT)
+        if (lower.all { it.code < 0x80 }) return lower
+        return combiningMarks.replace(Normalizer.normalize(lower, Normalizer.Form.NFD), "")
+    }
+
+    /** Splits a user query into normalized words; every word must appear in the name (any order). */
+    fun searchTokens(query: String): List<String> =
+        normalizeForSearch(query).split(' ', '\t').filter { it.isNotEmpty() }
+
+    fun nameMatchesTokens(name: String, tokens: List<String>): Boolean {
+        if (tokens.isEmpty()) return true
+        val normalized = normalizeForSearch(name)
+        return tokens.all { normalized.contains(it) }
     }
 
     fun matchesSearchFilter(item: FileItem, filter: SearchFilter, nowMillis: Long = System.currentTimeMillis()): Boolean {
