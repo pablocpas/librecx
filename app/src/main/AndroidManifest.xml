@@ -147,6 +147,7 @@
                 <data android:mimeType="video/*" />
                 <data android:mimeType="audio/*" />
                 <data android:mimeType="text/*" />
+                <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/json" />
                 <data android:mimeType="application/xml" />
                 <data android:mimeType="application/javascript" />
@@ -165,6 +166,11 @@
 
         <service
             android:name=".service.FtpServerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
+            android:name=".service.FileTransferService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 

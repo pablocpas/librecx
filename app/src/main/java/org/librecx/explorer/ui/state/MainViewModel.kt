@@ -84,6 +84,7 @@ import org.librecx.explorer.data.repository.MediaScannerHelper
 import org.librecx.explorer.data.repository.RemoteFileRepository
 import org.librecx.explorer.data.repository.SplitApkInstaller
 import org.librecx.explorer.data.repository.SystemTrashRepository
+import org.librecx.explorer.service.FileTransferService
 import org.librecx.explorer.service.FtpServerService
 import java.io.File
 import java.nio.charset.Charset
@@ -142,6 +143,12 @@ data class ArchivePreviewState(
     val isEncrypted: Boolean = entries.any { it.isEncrypted }
 )
 
+data class PdfViewerState(
+    val file: File,
+    val item: FileItem,
+    val displayName: String = item.name
+)
+
 data class PropertiesState(
     val item: FileItem,
     val computedSize: Long,
@@ -183,6 +190,7 @@ data class MainUiState(
     val searchResultsActive: Boolean = false,
     val clipboard: ClipboardState? = null,
     val operationProgress: FileOperationProgress? = null,
+    val isTransferMinimized: Boolean = false,
     val conflictPrompt: ConflictPrompt? = null,
     val apps: List<InstalledAppInfo> = emptyList(),
     val apkFiles: List<FileItem> = emptyList(),
@@ -196,6 +204,7 @@ data class MainUiState(
     val imageViewer: ImageViewerState? = null,
     val mediaPlayer: MediaPlayerState? = null,
     val archivePreview: ArchivePreviewState? = null,
+    val pdfViewer: PdfViewerState? = null,
     val properties: PropertiesState? = null,
     val sessionMode: ExternalSessionMode = ExternalSessionMode.NORMAL,
     val pickRequest: PickRequest? = null,
@@ -285,6 +294,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         refreshDashboard(force = true)
+        viewModelScope.launch {
+            _uiState.map { it.operationProgress }.distinctUntilChanged().collect { progress ->
+                if (progress != null) {
+                    FileTransferService.startOrUpdate(app, progress) { cancelActiveOperation() }
+                } else {
+                    FileTransferService.stop(app)
+                    if (_uiState.value.isTransferMinimized) {
+                        _uiState.update { it.copy(isTransferMinimized = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun minimizeActiveTransfer() {
+        _uiState.update { it.copy(isTransferMinimized = true) }
+    }
+
+    fun expandActiveTransfer() {
+        _uiState.update { it.copy(isTransferMinimized = false) }
+    }
+
+    private fun openPdfViewer(file: File, item: FileItem) {
+        _uiState.update { it.copy(pdfViewer = PdfViewerState(file = file, item = item)) }
+    }
+
+    fun closePdfViewer() {
+        _uiState.update { it.copy(pdfViewer = null) }
     }
 
     fun emitMessage(msg: String) {
@@ -1345,6 +1382,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when {
             SplitApkInstaller.isInstallablePackage(item.name) && item.contentUri == null -> installPackageFile(file)
             FileUtils.isArchiveFile(item.name) && item.contentUri == null -> openArchivePreview(file)
+            item.name.endsWith(".pdf", ignoreCase = true) && item.contentUri == null -> openPdfViewer(file, item)
             item.category == FileCategory.IMAGE && s.useInternalImageViewer -> openInternalImageViewer(item)
             item.category == FileCategory.VIDEO && s.useInternalVideoPlayer -> openInternalMediaPlayer(item, isVideo = true)
             item.category == FileCategory.AUDIO && s.useInternalMusicPlayer -> openInternalMediaPlayer(item, isVideo = false)
@@ -1765,6 +1803,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     FileUtils.isArchiveFile(local.name) -> openArchivePreview(local).join()
+                    mime == "application/pdf" || local.name.endsWith(".pdf", ignoreCase = true) -> {
+                        val localItem = withContext(Dispatchers.IO) { FileUtils.toFileItem(local, includeChildCount = false) }
+                        openPdfViewer(local, localItem)
+                    }
                     item.category == FileCategory.IMAGE || mime.startsWith("image/") -> {
                         val localItem = withContext(Dispatchers.IO) { FileUtils.toFileItem(local, includeChildCount = false) }
                         _uiState.update {
@@ -1824,7 +1866,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             uiState.map { s ->
                 s.isPreparingExternal || s.operationProgress != null || s.conflictPrompt != null ||
                     s.textEditor != null || s.imageViewer != null || s.mediaPlayer != null ||
-                    s.archivePreview != null || s.properties != null ||
+                    s.archivePreview != null || s.pdfViewer != null || s.properties != null ||
                     s.destination != ScreenDestination.Home
             }.distinctUntilChanged().collect { busy ->
                 if (busy) sawContent = true else if (sawContent) finishExternal(Activity.RESULT_OK)
@@ -2911,8 +2953,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteNetworkLocation(id: String) {
         viewModelScope.launch {
+            val existing = networkLocations.value.firstOrNull { it.id == id }
             remoteRepo.invalidateSmbPool(id)
             settingsRepo.deleteNetworkLocation(id)
+            if (existing != null && existing.privateKeyPath.isNotBlank()) {
+                withContext(Dispatchers.IO) {
+                    val keysDir = File(app.filesDir, "sftp_keys").canonicalFile
+                    val keyFile = File(existing.privateKeyPath).canonicalFile
+                    if (keyFile.path.startsWith(keysDir.path + File.separator)) {
+                        runCatching { keyFile.delete() }
+                    }
+                }
+            }
             emitMessage(app.getString(R.string.msg_location_deleted))
         }
     }
@@ -2966,6 +3018,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         overrideExternalMime != null -> openWithExternalApp(localItem, overrideExternalMime)
                         SplitApkInstaller.isInstallablePackage(localFile.name) -> installPackageFile(localFile)
                         FileUtils.isArchiveFile(localFile.name) -> openArchivePreview(localFile)
+                        localFile.name.endsWith(".pdf", ignoreCase = true) -> openPdfViewer(localFile, localItem)
                         FileUtils.isEditableTextFile(localFile.name) && s.useInternalTextEditor -> {
                             openTextEditor(localFile, remoteTarget = location to remoteParent)
                         }

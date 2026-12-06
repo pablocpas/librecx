@@ -523,6 +523,8 @@ fun FileListItem(
     isSelected: Boolean,
     compact: Boolean = false,
     showThumbnails: Boolean = true,
+    remoteLocationId: String? = null,
+    remoteThumbLoader: (suspend (FileItem) -> Bitmap?)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleCheck: () -> Unit
@@ -545,7 +547,13 @@ fun FileListItem(
             ),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        FileThumbnail(item = item, showThumbnails = showThumbnails, sizeDp = if (compact) 36 else 44)
+        FileThumbnail(
+            item = item,
+            showThumbnails = showThumbnails,
+            sizeDp = if (compact) 36 else 44,
+            remoteLocationId = remoteLocationId,
+            remoteThumbLoader = remoteThumbLoader
+        )
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -647,6 +655,8 @@ fun FileGridItem(
     isSelected: Boolean,
     hideFilename: Boolean = false,
     showThumbnails: Boolean = true,
+    remoteLocationId: String? = null,
+    remoteThumbLoader: (suspend (FileItem) -> Bitmap?)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleCheck: () -> Unit
@@ -672,7 +682,13 @@ fun FileGridItem(
                     .clip(RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                FileThumbnailContent(item = item, showThumbnails = showThumbnails, iconSizeDp = 54)
+                FileThumbnailContent(
+                    item = item,
+                    showThumbnails = showThumbnails,
+                    iconSizeDp = 54,
+                    remoteLocationId = remoteLocationId,
+                    remoteThumbLoader = remoteThumbLoader
+                )
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -722,20 +738,57 @@ fun FileGridItem(
 }
 
 @Composable
-fun FileThumbnail(item: FileItem, showThumbnails: Boolean = true, sizeDp: Int = 46) {
+fun FileThumbnail(
+    item: FileItem,
+    showThumbnails: Boolean = true,
+    sizeDp: Int = 46,
+    remoteLocationId: String? = null,
+    remoteThumbLoader: (suspend (FileItem) -> Bitmap?)? = null
+) {
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center
     ) {
-        FileThumbnailContent(item = item, showThumbnails = showThumbnails, iconSizeDp = sizeDp)
+        FileThumbnailContent(
+            item = item,
+            showThumbnails = showThumbnails,
+            iconSizeDp = sizeDp,
+            remoteLocationId = remoteLocationId,
+            remoteThumbLoader = remoteThumbLoader
+        )
     }
 }
 
 @Composable
-private fun FileThumbnailContent(item: FileItem, showThumbnails: Boolean, iconSizeDp: Int) {
+private fun FileThumbnailContent(
+    item: FileItem,
+    showThumbnails: Boolean,
+    iconSizeDp: Int,
+    remoteLocationId: String? = null,
+    remoteThumbLoader: (suspend (FileItem) -> Bitmap?)? = null
+) {
     when {
+        showThumbnails && item.isRemote && item.category == FileCategory.IMAGE && remoteThumbLoader != null && remoteLocationId != null -> {
+            val cacheKey = ThumbnailMemoryCache.remoteThumbKey(remoteLocationId, item.path, item.lastModified, item.size)
+            var remoteThumb by remember(cacheKey) { mutableStateOf<Bitmap?>(ThumbnailMemoryCache.get(cacheKey)) }
+            LaunchedEffect(cacheKey) {
+                if (remoteThumb == null) {
+                    remoteThumb = remoteThumbLoader(item)
+                }
+            }
+            if (remoteThumb != null) {
+                Image(
+                    bitmap = remoteThumb!!.asImageBitmap(),
+                    contentDescription = item.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                CxIcons.CustomFileGlyph(fileName = item.name, category = item.category, size = iconSizeDp.dp)
+            }
+        }
         showThumbnails && !item.isRemote && item.category == FileCategory.IMAGE -> {
             val context = LocalContext.current
             val request = remember(item.path, item.lastModified) {
@@ -1622,14 +1675,17 @@ fun CxConflictResolutionDialog(
 @Composable
 fun CxOperationProgressDialog(
     progress: FileOperationProgress,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onBackground: (() -> Unit)? = null
 ) {
-    val fraction = if (progress.totalCount > 0) {
-        (progress.processedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
-    } else 0f
+    val fraction = when {
+        progress.totalBytes > 0L -> (progress.bytesProcessed.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+        progress.totalCount > 0 -> (progress.processedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
 
     AlertDialog(
-        onDismissRequest = {},
+        onDismissRequest = { onBackground?.invoke() },
         title = { Text(progress.title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1646,11 +1702,64 @@ fun CxOperationProgressDialog(
                 }
             }
         },
-        confirmButton = {},
+        confirmButton = {
+            if (onBackground != null) {
+                TextButton(onClick = onBackground) { Text(stringResource(R.string.action_background)) }
+            }
+        },
         dismissButton = {
             TextButton(onClick = onCancel) { Text(stringResource(R.string.action_cancel)) }
         }
     )
+}
+
+@Composable
+fun CxMinimizedTransferBanner(
+    progress: FileOperationProgress,
+    onExpand: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val fraction = when {
+        progress.totalBytes > 0L -> (progress.bytesProcessed.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+        progress.totalCount > 0 -> (progress.processedCount.toFloat() / progress.totalCount.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 6.dp,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .clickable(onClick = onExpand)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = progress.title,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${progress.currentFileName} (${progress.processedCount}/${progress.totalCount})",
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(onClick = onCancel, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel), modifier = Modifier.size(18.dp))
+                }
+            }
+            LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth())
+        }
+    }
 }
 
 /** Exact CX Explorer `dialog_search_filter.xml` (Filter by Type, Date, Size)! */

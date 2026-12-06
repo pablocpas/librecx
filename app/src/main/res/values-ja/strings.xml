@@ -558,4 +558,11 @@
     <string name="action_add_to_home">ホーム画面に追加</string>
     <string name="msg_shortcut_unsupported">お使いのランチャーはショートカットに対応していません</string>
     <string name="msg_folder_unavailable">このフォルダは利用できなくなりました</string>
+
+    <string name="transfer_channel_name">ファイル転送</string>
+    <string name="transfer_channel_desc">コピー・移動・ダウンロード・アーカイブ操作の進行通知</string>
+    <string name="action_background">バックグラウンド</string>
+    <string name="action_choose_file">ファイルを選択</string>
+    <string name="pdf_page_counter">ページ %1$d / %2$d</string>
+    <string name="pdf_open_failed">このPDFを開けませんでした</string>
 </resources>

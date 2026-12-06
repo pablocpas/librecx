@@ -74,6 +74,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -108,9 +109,13 @@ import org.librecx.explorer.data.model.SortField
 import org.librecx.explorer.data.model.SortOrder
 import org.librecx.explorer.data.model.ViewMode
 import org.librecx.explorer.data.repository.FileUtils
+import org.librecx.explorer.data.repository.RemoteFileRepository
+import org.librecx.explorer.data.repository.ThumbnailMemoryCache
 import org.librecx.explorer.ui.components.CxBatchRenameDialog
 import org.librecx.explorer.ui.components.CxCompressDialog
+import org.librecx.explorer.ui.components.CxGridFastScroller
 import org.librecx.explorer.ui.components.CxIcons
+import org.librecx.explorer.ui.components.CxListFastScroller
 import org.librecx.explorer.ui.components.CxOpenAsDialog
 import org.librecx.explorer.ui.components.CxOpenLocationsBottomSheet
 import org.librecx.explorer.ui.components.CxPasteBottomBar
@@ -240,7 +245,8 @@ fun FileBrowserScreen(
     onDownloadRemoteSelected: () -> Unit = {},
     pickRequest: PickRequest? = null,
     onConfirmPick: () -> Unit = {},
-    onAddToHomeScreen: (String) -> Unit = {}
+    onAddToHomeScreen: (String) -> Unit = {},
+    remoteRepo: RemoteFileRepository? = null
 ) {
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
@@ -682,6 +688,11 @@ fun FileBrowserScreen(
                     }
                 }
 
+                var isPullRefreshing by remember(pageKey) { mutableStateOf(false) }
+                LaunchedEffect(page.isLoading) {
+                    if (!page.isLoading) isPullRefreshing = false
+                }
+
                 val visualState = when {
                     page.isLoading && page.items.isEmpty() -> BrowserPageVisualState.LOADING
                     !page.hasLoaded && page.error == null && page.items.isEmpty() -> BrowserPageVisualState.BLANK
@@ -689,12 +700,20 @@ fun FileBrowserScreen(
                     else -> BrowserPageVisualState.CONTENT
                 }
 
-                Crossfade(
-                    targetState = visualState,
-                    animationSpec = tween(150, easing = FastOutSlowInEasing),
-                    modifier = Modifier.fillMaxSize(),
-                    label = "folder_state_crossfade"
-                ) { state ->
+                PullToRefreshBox(
+                    isRefreshing = isPullRefreshing && page.isLoading,
+                    onRefresh = {
+                        isPullRefreshing = true
+                        onRefresh()
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Crossfade(
+                        targetState = visualState,
+                        animationSpec = tween(150, easing = FastOutSlowInEasing),
+                        modifier = Modifier.fillMaxSize(),
+                        label = "folder_state_crossfade"
+                    ) { state ->
                     when (state) {
                         BrowserPageVisualState.LOADING -> {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -756,55 +775,104 @@ fun FileBrowserScreen(
                                 )
                             }
                             page.viewMode == ViewMode.GRID -> {
-                                LazyVerticalGrid(
-                                    state = gridState,
-                                    columns = GridCells.Fixed(page.gridColumns.coerceIn(2, 4)),
-                                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 84.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    items(
-                                        items = page.items,
-                                        key = { it.path },
-                                        contentType = { if (it.isDirectory) "dir" else it.category.name }
-                                    ) { item ->
-                                        FileGridItem(
-                                            item = item,
-                                            isSelected = item.path in selectedPaths,
-                                            hideFilename = settings.hideGridFilename,
-                                            showThumbnails = settings.showThumbnails,
-                                            onClick = { onFileClick(item) },
-                                            onLongClick = { onFileLongClick(item) },
-                                            onToggleCheck = { onFileLongClick(item) }
-                                        )
+                                val remoteLoc = (destination as? ScreenDestination.RemoteBrowser)?.location
+                                val remoteThumbLoader: (suspend (FileItem) -> android.graphics.Bitmap?)? =
+                                    remember(remoteLoc?.id, remoteRepo) {
+                                        if (remoteLoc != null && remoteRepo != null) {
+                                            { item ->
+                                                ThumbnailMemoryCache.getOrLoadRemoteImageThumbnail(
+                                                    context,
+                                                    remoteRepo,
+                                                    remoteLoc,
+                                                    item
+                                                )
+                                            }
+                                        } else null
                                     }
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    val cols = page.gridColumns.coerceIn(2, 4)
+                                    LazyVerticalGrid(
+                                        state = gridState,
+                                        columns = GridCells.Fixed(cols),
+                                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 84.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        items(
+                                            items = page.items,
+                                            key = { it.path },
+                                            contentType = { if (it.isDirectory) "dir" else it.category.name }
+                                        ) { item ->
+                                            FileGridItem(
+                                                item = item,
+                                                isSelected = item.path in selectedPaths,
+                                                hideFilename = settings.hideGridFilename,
+                                                showThumbnails = settings.showThumbnails,
+                                                remoteLocationId = remoteLoc?.id,
+                                                remoteThumbLoader = remoteThumbLoader,
+                                                onClick = { onFileClick(item) },
+                                                onLongClick = { onFileLongClick(item) },
+                                                onToggleCheck = { onFileLongClick(item) }
+                                            )
+                                        }
+                                    }
+                                    CxGridFastScroller(
+                                        gridState = gridState,
+                                        items = page.items,
+                                        columns = cols,
+                                        sortField = settings.sortField
+                                    )
                                 }
                             }
                             else -> {
-                                LazyColumn(
-                                    state = listState,
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(bottom = 84.dp)
-                                ) {
-                                    items(
-                                        items = page.items,
-                                        key = { it.path },
-                                        contentType = { if (it.isDirectory) "dir" else it.category.name }
-                                    ) { item ->
-                                        FileListItem(
-                                            item = item,
-                                            isSelected = item.path in selectedPaths,
-                                            compact = page.viewMode == ViewMode.COMPACT_LIST,
-                                            showThumbnails = settings.showThumbnails,
-                                            onClick = { onFileClick(item) },
-                                            onLongClick = { onFileLongClick(item) },
-                                            onToggleCheck = { onFileLongClick(item) }
-                                        )
+                                val remoteLoc = (destination as? ScreenDestination.RemoteBrowser)?.location
+                                val remoteThumbLoader: (suspend (FileItem) -> android.graphics.Bitmap?)? =
+                                    remember(remoteLoc?.id, remoteRepo) {
+                                        if (remoteLoc != null && remoteRepo != null) {
+                                            { item ->
+                                                ThumbnailMemoryCache.getOrLoadRemoteImageThumbnail(
+                                                    context,
+                                                    remoteRepo,
+                                                    remoteLoc,
+                                                    item
+                                                )
+                                            }
+                                        } else null
                                     }
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    LazyColumn(
+                                        state = listState,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentPadding = PaddingValues(bottom = 84.dp)
+                                    ) {
+                                        items(
+                                            items = page.items,
+                                            key = { it.path },
+                                            contentType = { if (it.isDirectory) "dir" else it.category.name }
+                                        ) { item ->
+                                            FileListItem(
+                                                item = item,
+                                                isSelected = item.path in selectedPaths,
+                                                compact = page.viewMode == ViewMode.COMPACT_LIST,
+                                                showThumbnails = settings.showThumbnails,
+                                                remoteLocationId = remoteLoc?.id,
+                                                remoteThumbLoader = remoteThumbLoader,
+                                                onClick = { onFileClick(item) },
+                                                onLongClick = { onFileLongClick(item) },
+                                                onToggleCheck = { onFileLongClick(item) }
+                                            )
+                                        }
+                                    }
+                                    CxListFastScroller(
+                                        listState = listState,
+                                        items = page.items,
+                                        sortField = settings.sortField
+                                    )
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

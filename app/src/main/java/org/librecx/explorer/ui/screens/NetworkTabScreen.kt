@@ -1,5 +1,7 @@
 package org.librecx.explorer.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -72,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -85,7 +88,10 @@ import org.librecx.explorer.data.model.DiscoveredHost
 import org.librecx.explorer.data.model.FtpServerState
 import org.librecx.explorer.data.model.NetworkLocation
 import org.librecx.explorer.data.model.NetworkProtocol
+import org.librecx.explorer.data.repository.IncomingContent
 import org.librecx.explorer.data.repository.RemoteFileRepository
+import java.io.File
+import java.util.UUID
 import org.librecx.explorer.ui.components.CxDashboardTile
 import org.librecx.explorer.ui.components.CxIcons
 import org.librecx.explorer.ui.theme.CatApksColor
@@ -681,13 +687,60 @@ private fun RemoteLocationFormDialog(
 
                 if (protocol == NetworkProtocol.SFTP) {
                     item(key = "sftp_key") {
+                        val context = LocalContext.current
+                        var keyPickError by remember { mutableStateOf<String?>(null) }
+                        val keyPickerLauncher = rememberLauncherForActivityResult(
+                            contract = ActivityResultContracts.OpenDocument()
+                        ) { uri ->
+                            if (uri == null) return@rememberLauncherForActivityResult
+                            keyPickError = null
+                            runCatching {
+                                val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                                    val out = java.io.ByteArrayOutputStream()
+                                    val buf = ByteArray(4096)
+                                    var total = 0
+                                    while (true) {
+                                        val n = input.read(buf)
+                                        if (n < 0) break
+                                        total += n
+                                        require(total <= 128 * 1024) { "Key file too large" }
+                                        out.write(buf, 0, n)
+                                    }
+                                    out.toByteArray()
+                                } ?: error("Could not read key file")
+                                val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "id_key"
+                                val safeName = IncomingContent.sanitizeFileName(rawName, fallback = "id_key")
+                                val keysDir = File(context.filesDir, "sftp_keys").apply { mkdirs() }
+                                val target = File(keysDir, "${UUID.randomUUID().toString().take(8)}_$safeName")
+                                target.writeBytes(bytes)
+                                target.setReadable(false, false)
+                                target.setReadable(true, true)
+                                privateKeyPath = target.absolutePath
+                            }.onFailure { err ->
+                                keyPickError = err.message ?: "Error"
+                            }
+                        }
+
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             OutlinedTextField(
                                 value = privateKeyPath,
-                                onValueChange = { privateKeyPath = it },
+                                onValueChange = { privateKeyPath = it; keyPickError = null },
                                 label = { Text(stringResource(R.string.net_private_key_optional)) },
                                 placeholder = { Text("/storage/emulated/0/id_ed25519") },
+                                supportingText = keyPickError?.let { err -> { Text(err, color = MaterialTheme.colorScheme.error) } },
                                 singleLine = true,
+                                trailingIcon = {
+                                    Row {
+                                        if (privateKeyPath.isNotBlank()) {
+                                            IconButton(onClick = { privateKeyPath = ""; privateKeyPassphrase = ""; keyPickError = null }) {
+                                                Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_cancel))
+                                            }
+                                        }
+                                        IconButton(onClick = { keyPickerLauncher.launch(arrayOf("*/*")) }) {
+                                            Icon(Icons.Rounded.FolderOpen, contentDescription = stringResource(R.string.action_choose_file))
+                                        }
+                                    }
+                                },
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                                 modifier = Modifier.fillMaxWidth()
                             )

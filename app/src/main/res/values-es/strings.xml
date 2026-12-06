@@ -599,4 +599,11 @@
     <string name="action_add_to_home">Añadir a la pantalla de inicio</string>
     <string name="msg_shortcut_unsupported">Tu launcher no admite accesos directos</string>
     <string name="msg_folder_unavailable">Esta carpeta ya no está disponible</string>
+
+    <string name="transfer_channel_name">Transferencias de archivos</string>
+    <string name="transfer_channel_desc">Notificaciones de progreso al copiar, mover, descargar o comprimir archivos</string>
+    <string name="action_background">Segundo plano</string>
+    <string name="action_choose_file">Elegir archivo</string>
+    <string name="pdf_page_counter">Página %1$d / %2$d</string>
+    <string name="pdf_open_failed">No se pudo abrir este PDF</string>
 </resources>

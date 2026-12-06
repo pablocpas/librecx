@@ -559,4 +559,11 @@
     <string name="action_add_to_home">Gehitu hasierako pantailan</string>
     <string name="msg_shortcut_unsupported">Zure abiarazleak ez ditu lasterbideak onartzen</string>
     <string name="msg_folder_unavailable">Karpeta hau ez dago erabilgarri</string>
+
+    <string name="transfer_channel_name">Fitxategi-transferentziak</string>
+    <string name="transfer_channel_desc">Kopiatze, mugitze, deskargatze eta artxibatze aurrerapen jakinarazpenak</string>
+    <string name="action_background">Atzeko planoa</string>
+    <string name="action_choose_file">Aukeratu fitxategia</string>
+    <string name="pdf_page_counter">%1$d / %2$d orrialdea</string>
+    <string name="pdf_open_failed">Ezin izan da PDF hau ireki</string>
 </resources>

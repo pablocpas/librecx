@@ -455,4 +455,31 @@ class AuditRegressionTest {
             server.stop()
         }
     }
+
+    @Test
+    fun fileTransferServiceComputesDeterminatePercentFromBytesOrCounts() {
+        val byBytes = org.librecx.explorer.data.model.FileOperationProgress(
+            title = "Copying",
+            currentFileName = "movie.mkv",
+            processedCount = 1,
+            totalCount = 4,
+            bytesProcessed = 500L,
+            totalBytes = 1000L
+        )
+        assertEquals(50, org.librecx.explorer.service.FileTransferService.computePercent(byBytes))
+
+        val byCount = org.librecx.explorer.data.model.FileOperationProgress(
+            title = "Copying",
+            currentFileName = "doc.pdf",
+            processedCount = 3,
+            totalCount = 4,
+            bytesProcessed = 0L,
+            totalBytes = 0L
+        )
+        assertEquals(75, org.librecx.explorer.service.FileTransferService.computePercent(byCount))
+
+        val keyA = org.librecx.explorer.data.repository.ThumbnailMemoryCache.remoteThumbKey("loc1", "/a.jpg", 100L, 50L)
+        val keyB = org.librecx.explorer.data.repository.ThumbnailMemoryCache.remoteThumbKey("loc1", "/a.jpg", 200L, 50L)
+        assertTrue(keyA != keyB)
+    }
 }

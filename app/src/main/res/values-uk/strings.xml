@@ -561,4 +561,11 @@
     <string name="action_add_to_home">Додати на головний екран</string>
     <string name="msg_shortcut_unsupported">Ваш лаунчер не підтримує ярлики</string>
     <string name="msg_folder_unavailable">Ця папка більше недоступна</string>
+
+    <string name="transfer_channel_name">Передача файлів</string>
+    <string name="transfer_channel_desc">Сповіщення про хід копіювання, переміщення, завантаження та архівації</string>
+    <string name="action_background">У фоні</string>
+    <string name="action_choose_file">Вибрати файл</string>
+    <string name="pdf_page_counter">Стор. %1$d / %2$d</string>
+    <string name="pdf_open_failed">Не вдалося відкрити цей PDF</string>
 </resources>

@@ -559,4 +559,11 @@
     <string name="action_add_to_home">Engadir á pantalla de inicio</string>
     <string name="msg_shortcut_unsupported">O teu launcher non admite atallos</string>
     <string name="msg_folder_unavailable">Este cartafol xa non está dispoñible</string>
+
+    <string name="transfer_channel_name">Transferencias de ficheiros</string>
+    <string name="transfer_channel_desc">Notificacións de progreso ao copiar, mover, descargar ou comprimir ficheiros</string>
+    <string name="action_background">Segundo plano</string>
+    <string name="action_choose_file">Escoller ficheiro</string>
+    <string name="pdf_page_counter">Páxina %1$d / %2$d</string>
+    <string name="pdf_open_failed">Non se puido abrir este PDF</string>
 </resources>

@@ -560,4 +560,11 @@
     <string name="action_add_to_home">Adaugă pe ecranul de pornire</string>
     <string name="msg_shortcut_unsupported">Lansatorul tău nu acceptă comenzi rapide</string>
     <string name="msg_folder_unavailable">Acest dosar nu mai este disponibil</string>
+
+    <string name="transfer_channel_name">Transferuri de fișiere</string>
+    <string name="transfer_channel_desc">Notificări de progres pentru copiere, mutare, descărcare și arhivare</string>
+    <string name="action_background">Fundal</string>
+    <string name="action_choose_file">Alege fișierul</string>
+    <string name="pdf_page_counter">Pagina %1$d / %2$d</string>
+    <string name="pdf_open_failed">Nu s-a putut deschide acest PDF</string>
 </resources>

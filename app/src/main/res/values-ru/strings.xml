@@ -561,4 +561,11 @@
     <string name="action_add_to_home">Добавить на главный экран</string>
     <string name="msg_shortcut_unsupported">Ваш лаунчер не поддерживает ярлыки</string>
     <string name="msg_folder_unavailable">Эта папка больше недоступна</string>
+
+    <string name="transfer_channel_name">Передача файлов</string>
+    <string name="transfer_channel_desc">Уведомления о ходе копирования, перемещения, загрузки и архивации</string>
+    <string name="action_background">В фоне</string>
+    <string name="action_choose_file">Выбрать файл</string>
+    <string name="pdf_page_counter">Стр. %1$d / %2$d</string>
+    <string name="pdf_open_failed">Не удалось открыть этот PDF</string>
 </resources>

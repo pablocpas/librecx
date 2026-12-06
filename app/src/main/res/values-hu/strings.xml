@@ -559,4 +559,11 @@
     <string name="action_add_to_home">Hozzáadás a kezdőképernyőhöz</string>
     <string name="msg_shortcut_unsupported">Az indítód nem támogatja a parancsikonokat</string>
     <string name="msg_folder_unavailable">Ez a mappa már nem érhető el</string>
+
+    <string name="transfer_channel_name">Fájlátvitelek</string>
+    <string name="transfer_channel_desc">Folyamatjelző értesítések másoláshoz, áthelyezéshez, letöltéshez és tömörítéshez</string>
+    <string name="action_background">Háttérben</string>
+    <string name="action_choose_file">Fájl kiválasztása</string>
+    <string name="pdf_page_counter">%1$d / %2$d. oldal</string>
+    <string name="pdf_open_failed">Ez a PDF nem nyitható meg</string>
 </resources>

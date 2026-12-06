@@ -558,4 +558,11 @@
     <string name="action_add_to_home">新增至主畫面</string>
     <string name="msg_shortcut_unsupported">你的啟動器不支援捷徑</string>
     <string name="msg_folder_unavailable">這個資料夾已無法使用</string>
+
+    <string name="transfer_channel_name">檔案傳輸</string>
+    <string name="transfer_channel_desc">複製、移動、下載與壓縮作業的進度通知</string>
+    <string name="action_background">背景執行</string>
+    <string name="action_choose_file">選擇檔案</string>
+    <string name="pdf_page_counter">第 %1$d / %2$d 頁</string>
+    <string name="pdf_open_failed">無法開啟此 PDF</string>
 </resources>

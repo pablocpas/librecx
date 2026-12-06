@@ -559,4 +559,11 @@
     <string name="action_add_to_home">Toevoegen aan startscherm</string>
     <string name="msg_shortcut_unsupported">Je launcher ondersteunt geen snelkoppelingen</string>
     <string name="msg_folder_unavailable">Deze map is niet meer beschikbaar</string>
+
+    <string name="transfer_channel_name">Bestandsoverdrachten</string>
+    <string name="transfer_channel_desc">Voortgangsmeldingen voor kopiëren, verplaatsen, downloaden en archieven</string>
+    <string name="action_background">Achtergrond</string>
+    <string name="action_choose_file">Bestand kiezen</string>
+    <string name="pdf_page_counter">Pagina %1$d / %2$d</string>
+    <string name="pdf_open_failed">Kan deze PDF niet openen</string>
 </resources>

@@ -558,4 +558,11 @@
     <string name="action_add_to_home">Thêm vào màn hình chính</string>
     <string name="msg_shortcut_unsupported">Trình khởi chạy của bạn không hỗ trợ lối tắt</string>
     <string name="msg_folder_unavailable">Thư mục này không còn khả dụng</string>
+
+    <string name="transfer_channel_name">Truyền tệp</string>
+    <string name="transfer_channel_desc">Thông báo tiến trình khi sao chép, di chuyển, tải xuống và nén tệp</string>
+    <string name="action_background">Chạy nền</string>
+    <string name="action_choose_file">Chọn tệp</string>
+    <string name="pdf_page_counter">Trang %1$d / %2$d</string>
+    <string name="pdf_open_failed">Không thể mở tệp PDF này</string>
 </resources>

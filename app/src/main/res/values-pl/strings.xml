@@ -561,4 +561,11 @@
     <string name="action_add_to_home">Dodaj do ekranu głównego</string>
     <string name="msg_shortcut_unsupported">Twój launcher nie obsługuje skrótów</string>
     <string name="msg_folder_unavailable">Ten folder nie jest już dostępny</string>
+
+    <string name="transfer_channel_name">Transfery plików</string>
+    <string name="transfer_channel_desc">Powiadomienia o postępie kopiowania, przenoszenia, pobierania i archiwizacji</string>
+    <string name="action_background">W tle</string>
+    <string name="action_choose_file">Wybierz plik</string>
+    <string name="pdf_page_counter">Strona %1$d / %2$d</string>
+    <string name="pdf_open_failed">Nie można otworzyć tego pliku PDF</string>
 </resources>

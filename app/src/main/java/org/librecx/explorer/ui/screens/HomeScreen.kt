@@ -39,6 +39,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +98,7 @@ fun HomeScreen(
     discoveredHosts: List<DiscoveredHost>,
     isScanningLan: Boolean,
     clipboard: ClipboardState?,
+    isRefreshing: Boolean = false,
     onSelectTab: (MainTab) -> Unit,
     onRefresh: () -> Unit,
     onGlobalSearch: () -> Unit,
@@ -182,11 +184,14 @@ fun HomeScreen(
             }
         }
     ) { padding ->
-        Column(
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRefresh,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            Column(modifier = Modifier.fillMaxSize()) {
             // Spacious CX-proportioned top Storage Hero (~224dp zone) so the 3 tabs sit lower like original CX Explorer
             Column(
                 modifier = Modifier
@@ -279,6 +284,7 @@ fun HomeScreen(
                         onScanLan = onScanLan
                     )
                 }
+            }
             }
         }
     }

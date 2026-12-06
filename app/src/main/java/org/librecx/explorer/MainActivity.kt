@@ -56,9 +56,11 @@ import org.librecx.explorer.data.model.NetworkProtocol
 import org.librecx.explorer.ui.components.ArchivePreviewDialog
 import org.librecx.explorer.ui.components.BuiltInMediaPlayerDialog
 import org.librecx.explorer.ui.components.CxConflictResolutionDialog
+import org.librecx.explorer.ui.components.CxMinimizedTransferBanner
 import org.librecx.explorer.ui.components.CxOperationProgressDialog
 import org.librecx.explorer.ui.components.CxPickerBanner
 import org.librecx.explorer.ui.components.ImageViewerDialog
+import org.librecx.explorer.ui.components.PdfViewerDialog
 import org.librecx.explorer.ui.components.PropertiesBottomSheet
 import org.librecx.explorer.ui.components.TextEditorDialog
 import org.librecx.explorer.ui.screens.AccessFromNetworkScreen
@@ -360,8 +362,9 @@ private fun LibreCxRoot(
                             discoveredHosts = uiState.discoveredHosts,
                             isScanningLan = uiState.isScanningLan,
                             clipboard = uiState.clipboard,
+                            isRefreshing = uiState.isRefreshingHome,
                             onSelectTab = { viewModel.selectTab(it) },
-                            onRefresh = { viewModel.refreshDashboard(force = true) },
+                            onRefresh = { viewModel.refreshDashboard(showPullRefresh = true, force = true) },
                             onGlobalSearch = { viewModel.openGlobalSearch() },
                             onOpenSettings = { viewModel.openSettings() },
                             onRequestAllFilesAccess = onRequestAllFilesAccess,
@@ -492,7 +495,8 @@ private fun LibreCxRoot(
                                 onDownloadRemoteSelected = { viewModel.downloadSelectedRemoteToDownloads() },
                                 pickRequest = pickRequest,
                                 onConfirmPick = { viewModel.confirmPickSelection() },
-                                onAddToHomeScreen = { viewModel.pinFolderShortcut(it) }
+                                onAddToHomeScreen = { viewModel.pinFolderShortcut(it) },
+                                remoteRepo = appContext.remoteFileRepository
                             )
                         }
 
@@ -585,6 +589,14 @@ private fun LibreCxRoot(
                 onDismiss = { viewModel.closeArchivePreview() }
             )
         }
+        uiState.pdfViewer?.let { pdf ->
+            PdfViewerDialog(
+                state = pdf,
+                onShare = { viewModel.shareItems(listOf(it)) },
+                onOpenExternal = { viewModel.openWithExternalApp(it) },
+                onDismiss = { viewModel.closePdfViewer() }
+            )
+        }
         uiState.textEditor?.let { editor ->
             TextEditorDialog(
                 state = editor,
@@ -626,10 +638,23 @@ private fun LibreCxRoot(
             )
         }
         uiState.operationProgress?.let { prog ->
-            CxOperationProgressDialog(
-                progress = prog,
-                onCancel = { viewModel.cancelActiveOperation() }
-            )
+            if (uiState.isTransferMinimized) {
+                CxMinimizedTransferBanner(
+                    progress = prog,
+                    onExpand = { viewModel.expandActiveTransfer() },
+                    onCancel = { viewModel.cancelActiveOperation() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 80.dp)
+                )
+            } else {
+                CxOperationProgressDialog(
+                    progress = prog,
+                    onCancel = { viewModel.cancelActiveOperation() },
+                    onBackground = { viewModel.minimizeActiveTransfer() }
+                )
+            }
         }
 
         SnackbarHost(
