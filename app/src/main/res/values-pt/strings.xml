@@ -527,6 +527,7 @@
     <string name="msg_location_saved">Localização guardada: %1$s</string>
     <string name="msg_location_deleted">Localização eliminada</string>
     <string name="msg_no_lan_devices">Não foram encontrados dispositivos com serviços partilhados na rede local</string>
+    <string name="msg_local_network_permission_required">Permita o acesso à rede local para ligar a dispositivos LAN</string>
     <string name="msg_opening_remote">A abrir ficheiro remoto</string>
     <string name="msg_open_item_error">Não foi possível abrir %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">A transferir para Transferências</string>

@@ -525,6 +525,7 @@
     <string name="msg_location_saved">場所を保存しました: %1$s</string>
     <string name="msg_location_deleted">場所を削除しました</string>
     <string name="msg_no_lan_devices">ローカルネットワーク上に共有サービスのあるデバイスが見つかりませんでした</string>
+    <string name="msg_local_network_permission_required">LANデバイスに接続するにはローカルネットワークへのアクセスを許可してください</string>
     <string name="msg_opening_remote">リモートファイルを開いています</string>
     <string name="msg_open_item_error">%1$sを開けませんでした: %2$s</string>
     <string name="msg_downloading_to_downloads">ダウンロードフォルダに保存中</string>

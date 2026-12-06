@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Hely mentve: %1$s</string>
     <string name="msg_location_deleted">Hely törölve</string>
     <string name="msg_no_lan_devices">Nem találhatók megosztott szolgáltatással rendelkező eszközök a helyi hálózaton</string>
+    <string name="msg_local_network_permission_required">Engedélyezze a helyi hálózathoz való hozzáférést a LAN-eszközökhöz való csatlakozáshoz</string>
     <string name="msg_opening_remote">Távoli fájl megnyitása</string>
     <string name="msg_open_item_error">Nem sikerült megnyitni a(z) %1$s elemet: %2$s</string>
     <string name="msg_downloading_to_downloads">Letöltés a Letöltésekbe</string>

@@ -566,6 +566,7 @@
     <string name="msg_location_saved">Ubicación guardada: %1$s</string>
     <string name="msg_location_deleted">Ubicación eliminada</string>
     <string name="msg_no_lan_devices">No se encontraron dispositivos con servicios compartidos en la red local</string>
+    <string name="msg_local_network_permission_required">Permite el acceso a la red local para conectar con dispositivos en tu Wi-Fi</string>
     <string name="msg_opening_remote">Abriendo archivo remoto</string>
     <string name="msg_open_item_error">No se pudo abrir %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Descargando a Descargas</string>

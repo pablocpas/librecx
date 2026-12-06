@@ -528,6 +528,7 @@
     <string name="msg_location_saved">Zapisano lokalizację: %1$s</string>
     <string name="msg_location_deleted">Usunięto lokalizację</string>
     <string name="msg_no_lan_devices">Nie znaleziono urządzeń z udostępnionymi usługami w sieci lokalnej</string>
+    <string name="msg_local_network_permission_required">Zezwól na dostęp do sieci lokalnej, aby połączyć się z urządzeniami LAN</string>
     <string name="msg_opening_remote">Otwieranie pliku zdalnego</string>
     <string name="msg_open_item_error">Nie można otworzyć %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Pobieranie do Pobranych</string>

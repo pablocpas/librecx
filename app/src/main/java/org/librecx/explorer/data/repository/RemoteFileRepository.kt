@@ -159,24 +159,90 @@ class RemoteFileRepository {
             existing?.closeQuietly()
             smbPool.remove(poolKey)
 
-            val cfg = SmbConfig.builder()
-                .withTimeout(20, TimeUnit.SECONDS)
-                .withSoTimeout(30, TimeUnit.SECONDS)
-                .withMultiProtocolNegotiate(true)
-                .build()
             val cleanHost = parseHostInput(location.host, NetworkProtocol.SMB).host
-            val client = SMBClient(cfg)
+            val (client, conn, session) = openFreshSmbSession(cleanHost, location.port, location, preferAnonymous = false)
+            val pooled = PooledSmbConnection(sig, client, conn, session, lastUsedMs = now)
+            smbPool[poolKey] = pooled
+            return pooled
+        }
+    }
+
+    private fun buildSmbConfig(multiProtocolNegotiate: Boolean): SmbConfig =
+        SmbConfig.builder()
+            .withSocketFactory(com.hierynomus.protocol.commons.socket.ProxySocketFactory(10_000))
+            .withTimeout(20, TimeUnit.SECONDS)
+            .withSoTimeout(30, TimeUnit.SECONDS)
+            .withMultiProtocolNegotiate(multiProtocolNegotiate)
+            .build()
+
+    /**
+     * Connects via pure SMB2/SMB3 negotiate first (required by modern Samba & Windows 10/11
+     * with SMB1 disabled), falling back to multi-protocol negotiate only if needed.
+     * For anonymous/guest logins, tries Guest first (required by Samba `map to guest = bad user`
+     * and Windows guest shares), then falls back to null/anonymous session on a fresh TCP connection.
+     */
+    private fun isUnreachableNetworkError(t: Throwable): Boolean {
+        var cur: Throwable? = t
+        while (cur != null) {
+            if (cur is java.net.SocketTimeoutException ||
+                cur is java.net.ConnectException ||
+                cur is java.net.UnknownHostException ||
+                cur is java.net.NoRouteToHostException
+            ) return true
+            cur = cur.cause
+        }
+        return false
+    }
+
+    private fun openFreshSmbSession(
+        cleanHost: String,
+        port: Int,
+        location: NetworkLocation,
+        preferAnonymous: Boolean
+    ): Triple<SMBClient, Connection, Session> {
+        fun connectWith(multiProto: Boolean, auth: AuthenticationContext): Triple<SMBClient, Connection, Session> {
+            val client = SMBClient(buildSmbConfig(multiProto))
             try {
-                val conn = client.connect(cleanHost, location.port)
-                val session = authenticateSmbSession(conn, location)
-                val pooled = PooledSmbConnection(sig, client, conn, session, lastUsedMs = now)
-                smbPool[poolKey] = pooled
-                return pooled
-            } catch (e: Throwable) {
+                val conn = client.connect(cleanHost, port)
+                val session = conn.authenticate(auth)
+                return Triple(client, conn, session)
+            } catch (t: Throwable) {
                 runCatching { client.close() }
-                throw e
+                throw t
             }
         }
+
+        val authCandidates: List<AuthenticationContext> = if (location.anonymous || location.username.isBlank()) {
+            if (preferAnonymous) {
+                listOf(AuthenticationContext.anonymous(), AuthenticationContext.guest())
+            } else {
+                listOf(AuthenticationContext.guest(), AuthenticationContext.anonymous())
+            }
+        } else {
+            listOf(
+                AuthenticationContext(
+                    location.username,
+                    location.password.toCharArray(),
+                    location.domain.ifBlank { null }
+                )
+            )
+        }
+
+        var lastError: Throwable? = null
+        // Try pure SMB2/SMB3 first, then multi-protocol negotiate fallback for legacy servers
+        for (multiProto in listOf(false, true)) {
+            for (auth in authCandidates) {
+                try {
+                    return connectWith(multiProto, auth)
+                } catch (t: Throwable) {
+                    if (t is kotlinx.coroutines.CancellationException) throw t
+                    lastError = t
+                    // If TCP connect itself failed (timeout/unreachable/refused), retrying another auth/dialect won't help
+                    if (isUnreachableNetworkError(t)) throw t
+                }
+            }
+        }
+        throw lastError ?: IOException("No se pudo conectar al servidor SMB $cleanHost")
     }
 
     private val defaultHttpClient = OkHttpClient.Builder()
@@ -625,22 +691,6 @@ class RemoteFileRepository {
         return fallbackShare to baseRest.replace('/', '\\')
     }
 
-    private fun authenticateSmbSession(conn: Connection, location: NetworkLocation): Session {
-        return if (location.anonymous || location.username.isBlank()) {
-            runCatching { conn.authenticate(AuthenticationContext.anonymous()) }
-                .recoverCatching { conn.authenticate(AuthenticationContext.guest()) }
-                .getOrThrow()
-        } else {
-            conn.authenticate(
-                AuthenticationContext(
-                    location.username,
-                    location.password.toCharArray(),
-                    location.domain.ifBlank { null }
-                )
-            )
-        }
-    }
-
     private fun <T> withSmbSession(location: NetworkLocation, block: (Session) -> T): T {
         val poolKey = location.id.ifBlank { "${location.host}:${location.port}" }
         return try {
@@ -649,7 +699,8 @@ class RemoteFileRepository {
         } catch (firstErr: Exception) {
             if (firstErr is kotlinx.coroutines.CancellationException ||
                 firstErr is IllegalArgumentException ||
-                firstErr is IllegalStateException
+                firstErr is IllegalStateException ||
+                isUnreachableNetworkError(firstErr)
             ) throw firstErr
             // Stale pooled TCP socket / server idle disconnect: evict & reconnect once cleanly!
             invalidateSmbPool(poolKey)
@@ -689,10 +740,32 @@ class RemoteFileRepository {
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException ||
                 e is IllegalArgumentException ||
-                e is IllegalStateException
+                e is IllegalStateException ||
+                isUnreachableNetworkError(e)
             ) throw e
             invalidateSmbPool(poolKey)
-            execute()
+            try {
+                execute()
+            } catch (secondErr: Exception) {
+                // If guest session was rejected on this specific share, retry once with null/anonymous session
+                if (location.anonymous || location.username.isBlank()) {
+                    val cleanHost = parseHostInput(location.host, NetworkProtocol.SMB).host
+                    val (client, conn, session) = openFreshSmbSession(cleanHost, location.port, location, preferAnonymous = true)
+                    try {
+                        val connected = session.connectShare(shareName)
+                        if (connected !is DiskShare) {
+                            runCatching { connected.close() }
+                            error("El recurso '$shareName' no es una carpeta compartida")
+                        }
+                        return connected.use { block(it) }
+                    } finally {
+                        runCatching { session.close() }
+                        runCatching { conn.close() }
+                        runCatching { client.close() }
+                    }
+                }
+                throw secondErr
+            }
         }
     }
 
@@ -1038,20 +1111,16 @@ class RemoteFileRepository {
         return try {
             withSmbSession(location) { session -> queryOnSession(session) }
         } catch (firstErr: Exception) {
-            // On modern Samba ("map to guest = bad user"), an anonymous/null session may connect
-            // at SESSION_SETUP yet be denied on IPC$/srvsvc while a guest session succeeds!
+            if (isUnreachableNetworkError(firstErr)) throw firstErr
+            // Some servers allow IPC$/srvsvc only on a null/anonymous session while disk shares use Guest
             if (location.anonymous || location.username.isBlank()) {
-                val cfg = SmbConfig.builder()
-                    .withTimeout(20, TimeUnit.SECONDS)
-                    .withSoTimeout(30, TimeUnit.SECONDS)
-                    .withMultiProtocolNegotiate(true)
-                    .build()
-                SMBClient(cfg).use { client ->
-                    client.connect(cleanHost, location.port).use { conn ->
-                        conn.authenticate(AuthenticationContext.guest()).use { guestSession ->
-                            return queryOnSession(guestSession)
-                        }
-                    }
+                val (client, conn, altSession) = openFreshSmbSession(cleanHost, location.port, location, preferAnonymous = true)
+                try {
+                    return queryOnSession(altSession)
+                } finally {
+                    runCatching { altSession.close() }
+                    runCatching { conn.close() }
+                    runCatching { client.close() }
                 }
             }
             throw firstErr

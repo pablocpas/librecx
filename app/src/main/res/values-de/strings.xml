@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Speicherort gespeichert: %1$s</string>
     <string name="msg_location_deleted">Speicherort gelöscht</string>
     <string name="msg_no_lan_devices">Keine Geräte mit freigegebenen Diensten im lokalen Netzwerk gefunden</string>
+    <string name="msg_local_network_permission_required">Zugriff auf das lokale Netzwerk erlauben, um sich mit LAN-Geräten zu verbinden</string>
     <string name="msg_opening_remote">Remote-Datei wird geöffnet</string>
     <string name="msg_open_item_error">%1$s konnte nicht geöffnet werden: %2$s</string>
     <string name="msg_downloading_to_downloads">Wird nach Downloads heruntergeladen</string>

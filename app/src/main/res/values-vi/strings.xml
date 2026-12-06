@@ -525,6 +525,7 @@
     <string name="msg_location_saved">Đã lưu vị trí: %1$s</string>
     <string name="msg_location_deleted">Đã xóa vị trí</string>
     <string name="msg_no_lan_devices">Không tìm thấy thiết bị nào có dịch vụ chia sẻ trên mạng cục bộ</string>
+    <string name="msg_local_network_permission_required">Cho phép truy cập mạng cục bộ để kết nối với các thiết bị LAN</string>
     <string name="msg_opening_remote">Đang mở tệp từ xa</string>
     <string name="msg_open_item_error">Không thể mở %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Đang tải xuống thư mục Tải xuống</string>

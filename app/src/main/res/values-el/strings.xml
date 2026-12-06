@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Η τοποθεσία αποθηκεύτηκε: %1$s</string>
     <string name="msg_location_deleted">Η τοποθεσία διαγράφηκε</string>
     <string name="msg_no_lan_devices">Δεν βρέθηκαν συσκευές με κοινόχρηστες υπηρεσίες στο τοπικό δίκτυο</string>
+    <string name="msg_local_network_permission_required">Επιτρέψτε την πρόσβαση στο τοπικό δίκτυο για σύνδεση με συσκευές LAN</string>
     <string name="msg_opening_remote">Άνοιγμα απομακρυσμένου αρχείου</string>
     <string name="msg_open_item_error">Αδυναμία ανοίγματος του %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Λήψη στις Λήψεις</string>

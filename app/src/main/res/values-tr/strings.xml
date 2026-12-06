@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Konum kaydedildi: %1$s</string>
     <string name="msg_location_deleted">Konum silindi</string>
     <string name="msg_no_lan_devices">Yerel ağda paylaşılan hizmeti olan cihaz bulunamadı</string>
+    <string name="msg_local_network_permission_required">LAN cihazlarına bağlanmak için yerel ağ erişimine izin verin</string>
     <string name="msg_opening_remote">Uzak dosya açılıyor</string>
     <string name="msg_open_item_error">%1$s açılamadı: %2$s</string>
     <string name="msg_downloading_to_downloads">İndirilenler\'e indiriliyor</string>

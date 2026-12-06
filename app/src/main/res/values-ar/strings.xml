@@ -530,6 +530,7 @@
     <string name="msg_location_saved">تم حفظ الموقع: %1$s</string>
     <string name="msg_location_deleted">تم حذف الموقع</string>
     <string name="msg_no_lan_devices">لم يتم العثور على أجهزة بخدمات مشتركة على الشبكة المحلية</string>
+    <string name="msg_local_network_permission_required">اسمح بالوصول إلى الشبكة المحلية للاتصال بأجهزة Wi-Fi</string>
     <string name="msg_opening_remote">جارٍ فتح الملف البعيد</string>
     <string name="msg_open_item_error">تعذّر فتح %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">جارٍ التنزيل إلى التنزيلات</string>

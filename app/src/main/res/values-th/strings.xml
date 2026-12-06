@@ -525,6 +525,7 @@
     <string name="msg_location_saved">บันทึกตำแหน่งแล้ว: %1$s</string>
     <string name="msg_location_deleted">ลบตำแหน่งแล้ว</string>
     <string name="msg_no_lan_devices">ไม่พบอุปกรณ์ที่มีบริการที่แชร์บนเครือข่ายท้องถิ่น</string>
+    <string name="msg_local_network_permission_required">อนุญาตการเข้าถึงเครือข่ายท้องถิ่นเพื่อเชื่อมต่อกับอุปกรณ์ LAN</string>
     <string name="msg_opening_remote">กำลังเปิดไฟล์ระยะไกล</string>
     <string name="msg_open_item_error">ไม่สามารถเปิด %1$s ได้: %2$s</string>
     <string name="msg_downloading_to_downloads">กำลังดาวน์โหลดไปยัง ดาวน์โหลด</string>

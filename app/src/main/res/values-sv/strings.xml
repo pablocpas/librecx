@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Plats sparad: %1$s</string>
     <string name="msg_location_deleted">Plats borttagen</string>
     <string name="msg_no_lan_devices">Inga enheter med delade tjänster hittades i det lokala nätverket</string>
+    <string name="msg_local_network_permission_required">Tillåt åtkomst till lokalt nätverk för att ansluta till LAN-enheter</string>
     <string name="msg_opening_remote">Öppnar fjärrfil</string>
     <string name="msg_open_item_error">Kunde inte öppna %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Laddar ned till Nedladdningar</string>

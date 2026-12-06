@@ -526,6 +526,7 @@
     <string name="msg_location_saved">स्थान सहेजा गया: %1$s</string>
     <string name="msg_location_deleted">स्थान हटाया गया</string>
     <string name="msg_no_lan_devices">लोकल नेटवर्क पर साझा सेवाओं वाला कोई डिवाइस नहीं मिला</string>
+    <string name="msg_local_network_permission_required">LAN डिवाइस से कनेक्ट करने के लिए लोकल नेटवर्क एक्सेस की अनुमति दें</string>
     <string name="msg_opening_remote">रिमोट फ़ाइल खोली जा रही है</string>
     <string name="msg_open_item_error">%1$s को नहीं खोला जा सका: %2$s</string>
     <string name="msg_downloading_to_downloads">डाउनलोड फ़ोल्डर में डाउनलोड हो रहा है</string>

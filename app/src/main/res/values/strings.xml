@@ -566,6 +566,7 @@
     <string name="msg_location_saved">Location saved: %1$s</string>
     <string name="msg_location_deleted">Location deleted</string>
     <string name="msg_no_lan_devices">No devices with shared services found on the local network</string>
+    <string name="msg_local_network_permission_required">Allow local network access to connect to LAN devices</string>
     <string name="msg_opening_remote">Opening remote file</string>
     <string name="msg_open_item_error">Could not open %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Downloading to Downloads</string>

@@ -525,6 +525,7 @@
     <string name="msg_location_saved">Lokasi disimpan: %1$s</string>
     <string name="msg_location_deleted">Lokasi dihapus</string>
     <string name="msg_no_lan_devices">Tidak ditemukan perangkat dengan layanan berbagi di jaringan lokal</string>
+    <string name="msg_local_network_permission_required">Izinkan akses jaringan lokal untuk terhubung ke perangkat LAN</string>
     <string name="msg_opening_remote">Membuka file jarak jauh</string>
     <string name="msg_open_item_error">Tidak dapat membuka %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Mengunduh ke Unduhan</string>

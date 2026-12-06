@@ -36,7 +36,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -176,6 +178,38 @@ private fun LibreCxRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val appContext = viewModel.getApplication<LibreCxApp>()
     val primaryRootPath = remember { appContext.localFileRepository.primaryStorageRoot().absolutePath }
+
+    // Android 17 (API 37+) enforces ACCESS_LOCAL_NETWORK at runtime for targetSdk 37 apps:
+    // without it, LAN TCP connections (SMB/FTP/WebDAV/SFTP/LAN scan) are blocked by the OS and time out.
+    var pendingLocalNetworkAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val localNetworkPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingLocalNetworkAction
+        pendingLocalNetworkAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            viewModel.emitMessage(appContext.getString(R.string.msg_local_network_permission_required))
+        }
+    }
+
+    fun ensureLocalNetworkAccess(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT < 37) {
+            action()
+            return
+        }
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.ACCESS_LOCAL_NETWORK
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            action()
+        } else {
+            pendingLocalNetworkAction = action
+            localNetworkPermissionLauncher.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
+    }
 
     val permissionsLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -337,14 +371,20 @@ private fun LibreCxRoot(
                             onOpenApps = { viewModel.openApps() },
                             onOpenRecycleBin = { viewModel.openRecycleBin() },
                             onOpenAnalyzer = { viewModel.openAnalyzer() },
-                            onOpenAccessFromNetwork = { viewModel.openAccessFromNetwork() },
+                            onOpenAccessFromNetwork = { ensureLocalNetworkAccess { viewModel.openAccessFromNetwork() } },
                             onOpenPath = { viewModel.openLocalDirectory(it) },
                             onSelectLibraryCategory = { viewModel.openLibraryCategory(it) },
-                            onOpenNetworkLocation = { viewModel.openRemoteLocation(it) },
+                            onOpenNetworkLocation = { loc ->
+                                if (loc.protocol == NetworkProtocol.SAF_CLOUD) {
+                                    viewModel.openRemoteLocation(loc)
+                                } else {
+                                    ensureLocalNetworkAccess { viewModel.openRemoteLocation(loc) }
+                                }
+                            },
                             onSaveNetworkLocation = { viewModel.saveNetworkLocation(it) },
                             onDeleteNetworkLocation = { viewModel.deleteNetworkLocation(it) },
                             onAddSafCloudProvider = { safTreeLauncher.launch(null) },
-                            onScanLan = { viewModel.scanLan() },
+                            onScanLan = { ensureLocalNetworkAccess { viewModel.scanLan() } },
                             onCancelClipboard = { viewModel.clearClipboard() }
                         )
 
@@ -417,7 +457,13 @@ private fun LibreCxRoot(
                                 onResetFolderViewOverride = { viewModel.resetCurrentFolderViewOverride() },
                                 onToggleBookmarkCurrent = { viewModel.toggleBookmarkCurrentFolder() },
                                 onBookmarkFolder = { viewModel.toggleBookmarkFolder(it.path) },
-                                onRefresh = { viewModel.refreshCurrentBrowser() },
+                                onRefresh = {
+                                    if (dest is ScreenDestination.RemoteBrowser) {
+                                        ensureLocalNetworkAccess { viewModel.refreshCurrentBrowser() }
+                                    } else {
+                                        viewModel.refreshCurrentBrowser()
+                                    }
+                                },
                                 onOpenSettings = { viewModel.openSettings() },
                                 onSetSearchActive = { viewModel.setSearchActive(it) },
                                 onUpdateSearch = { q, rec, filter -> viewModel.updateSearch(q, rec, filter) },
@@ -455,7 +501,9 @@ private fun LibreCxRoot(
                             ftpState = ftpState,
                             onBack = { viewModel.navigateBack() },
                             onToggleServer = { mode, port, anon, user, pass, ro ->
-                                viewModel.startOrStopFtpServer(mode, port, anon, user, pass, ro)
+                                ensureLocalNetworkAccess {
+                                    viewModel.startOrStopFtpServer(mode, port, anon, user, pass, ro)
+                                }
                             },
                             onSaveConfig = { port, anon, user, pass, ro -> viewModel.updateFtpSettings(port, anon, user, pass, ro) },
                             onCopiedUrl = { viewModel.emitMessage(it) }

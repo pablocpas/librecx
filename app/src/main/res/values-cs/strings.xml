@@ -528,6 +528,7 @@
     <string name="msg_location_saved">Umístění uloženo: %1$s</string>
     <string name="msg_location_deleted">Umístění smazáno</string>
     <string name="msg_no_lan_devices">V místní síti nebyla nalezena žádná zařízení se sdílenými službami</string>
+    <string name="msg_local_network_permission_required">Povolte přístup k místní síti pro připojení k zařízením v síti LAN</string>
     <string name="msg_opening_remote">Otevírání vzdáleného souboru</string>
     <string name="msg_open_item_error">Nepodařilo se otevřít %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Stahování do Stažených</string>

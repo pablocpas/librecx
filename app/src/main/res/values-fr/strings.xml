@@ -527,6 +527,7 @@
     <string name="msg_location_saved">Emplacement enregistré : %1$s</string>
     <string name="msg_location_deleted">Emplacement supprimé</string>
     <string name="msg_no_lan_devices">Aucun appareil avec services partagés trouvé sur le réseau local</string>
+    <string name="msg_local_network_permission_required">Autorisez l\'accès au réseau local pour vous connecter aux appareils LAN</string>
     <string name="msg_opening_remote">Ouverture du fichier distant</string>
     <string name="msg_open_item_error">Impossible d\'ouvrir %1$s : %2$s</string>
     <string name="msg_downloading_to_downloads">Téléchargement dans Téléchargements</string>

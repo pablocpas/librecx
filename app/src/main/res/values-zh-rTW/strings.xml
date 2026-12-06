@@ -525,6 +525,7 @@
     <string name="msg_location_saved">已儲存位置：%1$s</string>
     <string name="msg_location_deleted">已刪除位置</string>
     <string name="msg_no_lan_devices">在區域網路上找不到提供共用服務的裝置</string>
+    <string name="msg_local_network_permission_required">請允許存取區域網路以連線至區網裝置</string>
     <string name="msg_opening_remote">正在開啟遠端檔案</string>
     <string name="msg_open_item_error">無法開啟 %1$s：%2$s</string>
     <string name="msg_downloading_to_downloads">正在下載至「下載」資料夾</string>

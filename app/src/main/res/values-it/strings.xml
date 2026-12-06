@@ -527,6 +527,7 @@
     <string name="msg_location_saved">Posizione salvata: %1$s</string>
     <string name="msg_location_deleted">Posizione eliminata</string>
     <string name="msg_no_lan_devices">Nessun dispositivo con servizi condivisi trovato nella rete locale</string>
+    <string name="msg_local_network_permission_required">Consenti l\'accesso alla rete locale per connetterti ai dispositivi LAN</string>
     <string name="msg_opening_remote">Apertura file remoto</string>
     <string name="msg_open_item_error">Impossibile aprire %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Download in Download</string>

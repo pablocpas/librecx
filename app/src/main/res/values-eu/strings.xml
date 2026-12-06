@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Kokalekua gordeta: %1$s</string>
     <string name="msg_location_deleted">Kokalekua ezabatuta</string>
     <string name="msg_no_lan_devices">Ez da partekatutako zerbitzurik duen gailurik aurkitu sare lokalean</string>
+    <string name="msg_local_network_permission_required">Baimendu sare lokalerako sarbidea LAN gailuetara konektatzeko</string>
     <string name="msg_opening_remote">Urruneko fitxategia irekitzen</string>
     <string name="msg_open_item_error">Ezin izan da %1$s ireki: %2$s</string>
     <string name="msg_downloading_to_downloads">Deskargetara deskargatzen</string>

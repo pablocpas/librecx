@@ -525,6 +525,7 @@
     <string name="msg_location_saved">위치 저장됨: %1$s</string>
     <string name="msg_location_deleted">위치 삭제됨</string>
     <string name="msg_no_lan_devices">로컬 네트워크에서 공유 서비스가 있는 기기를 찾지 못했습니다</string>
+    <string name="msg_local_network_permission_required">LAN 기기에 연결하려면 로컬 네트워크 접근 권한을 허용하세요</string>
     <string name="msg_opening_remote">원격 파일 여는 중</string>
     <string name="msg_open_item_error">%1$s을(를) 열 수 없음: %2$s</string>
     <string name="msg_downloading_to_downloads">다운로드 폴더로 받는 중</string>

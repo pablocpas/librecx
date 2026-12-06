@@ -528,6 +528,7 @@
     <string name="msg_location_saved">Розташування збережено: %1$s</string>
     <string name="msg_location_deleted">Розташування видалено</string>
     <string name="msg_no_lan_devices">У локальній мережі не знайдено пристроїв зі спільними службами</string>
+    <string name="msg_local_network_permission_required">Дозвольте доступ до локальної мережі для підключення до пристроїв LAN</string>
     <string name="msg_opening_remote">Відкриття віддаленого файлу</string>
     <string name="msg_open_item_error">Не вдалося відкрити %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Завантаження в «Завантаження»</string>

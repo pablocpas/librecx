@@ -527,6 +527,7 @@
     <string name="msg_location_saved">Ubicació desada: %1$s</string>
     <string name="msg_location_deleted">Ubicació suprimida</string>
     <string name="msg_no_lan_devices">No s\'han trobat dispositius amb serveis compartits a la xarxa local</string>
+    <string name="msg_local_network_permission_required">Permet l\'accés a la xarxa local per connectar amb dispositius de la Wi-Fi</string>
     <string name="msg_opening_remote">Obrint el fitxer remot</string>
     <string name="msg_open_item_error">No s\'ha pogut obrir %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Baixant a Baixades</string>

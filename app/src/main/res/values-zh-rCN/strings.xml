@@ -525,6 +525,7 @@
     <string name="msg_location_saved">位置已保存：%1$s</string>
     <string name="msg_location_deleted">位置已删除</string>
     <string name="msg_no_lan_devices">局域网上未发现提供共享服务的设备</string>
+    <string name="msg_local_network_permission_required">请允许访问本地网络以连接局域网设备</string>
     <string name="msg_opening_remote">正在打开远程文件</string>
     <string name="msg_open_item_error">无法打开 %1$s：%2$s</string>
     <string name="msg_downloading_to_downloads">正在下载到“下载”目录</string>

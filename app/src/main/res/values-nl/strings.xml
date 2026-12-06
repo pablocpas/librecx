@@ -526,6 +526,7 @@
     <string name="msg_location_saved">Locatie opgeslagen: %1$s</string>
     <string name="msg_location_deleted">Locatie verwijderd</string>
     <string name="msg_no_lan_devices">Geen apparaten met gedeelde services gevonden op het lokale netwerk</string>
+    <string name="msg_local_network_permission_required">Geef toegang tot het lokale netwerk om verbinding te maken met LAN-apparaten</string>
     <string name="msg_opening_remote">Extern bestand openen</string>
     <string name="msg_open_item_error">Kan %1$s niet openen: %2$s</string>
     <string name="msg_downloading_to_downloads">Downloaden naar Downloads</string>

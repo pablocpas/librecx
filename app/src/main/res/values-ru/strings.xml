@@ -528,6 +528,7 @@
     <string name="msg_location_saved">Расположение сохранено: %1$s</string>
     <string name="msg_location_deleted">Расположение удалено</string>
     <string name="msg_no_lan_devices">Устройства с общими службами в локальной сети не найдены</string>
+    <string name="msg_local_network_permission_required">Разрешите доступ к локальной сети для подключения к устройствам LAN</string>
     <string name="msg_opening_remote">Открытие удалённого файла</string>
     <string name="msg_open_item_error">Не удалось открыть %1$s: %2$s</string>
     <string name="msg_downloading_to_downloads">Скачивание в «Загрузки»</string>
